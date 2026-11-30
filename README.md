@@ -44,7 +44,7 @@ When several characters share one rig and the pack's clips all go to one of them
 | 20 | 361930 | Bone Golem | Verified | 22 (1 chars) | extra:42 attach:8 · max 0.00° / 0.00 cm | [361930-bone-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/361930-bone-golem) |
 | 21 | 339408 | Fantasy Horned Creature | No animations | 0 (model only) | - | - |
 | 22 | 323101 | Guardians Bundle I | Verified | 186 (15 chars) | extra:43 attach:3 · max 0.82° / 0.24 cm | [323101-guardians-bundle-i](https://github.com/IAFahim/sa-animation-showcase/releases/tag/323101-guardians-bundle-i) |
-| 23 | 5730 | HEROIC FANTASY CREATURES FULL PACK VOL 1 | Pending | - | - | - |
+| 23 | 5730 | HEROIC FANTASY CREATURES FULL PACK VOL 1 | Verified | 1136 (33 chars) | extra:26 attach:27 · max 0.00° / 0.01 cm | [5730-heroic-fantasy-creatures-full-pack-vol-1](https://github.com/IAFahim/sa-animation-showcase/releases/tag/5730-heroic-fantasy-creatures-full-pack-vol-1) |
 | 24 | 336864 | Iron Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.13° / 0.11 cm | [336864-iron-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336864-iron-golem) |
 | 25 | 290679 | KayKit - Adventurers Character Pack (for Unity) | Verified | 333 (11 chars) | extra:1 attach:10 · max 0.00° / 0.00 cm | [290679-kaykit-adventurers-character-pack-for-unity](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290679-kaykit-adventurers-character-pack-for-unity) |
 | 26 | 288957 | Low-Poly Medieval Fantasy Heroes - Basic Pack | Verified | 20 (3 chars) | extra:2 attach:120 · max 0.00° / 0.00 cm | [288957-low-poly-medieval-fantasy-heroes-basic-pack](https://github.com/IAFahim/sa-animation-showcase/releases/tag/288957-low-poly-medieval-fantasy-heroes-basic-pack) |
