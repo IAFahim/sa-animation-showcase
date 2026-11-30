@@ -85,9 +85,19 @@ namespace ShowcaseHarness.Editor
                 return (clip: c, path: p, relAlnum: StripAlnum(rel));
             }).ToList();
 
+            // Transforms that generic clips move, by name. A model built from rigid pieces (no skinned
+            // mesh) is a character when clips move the nodes its meshes sit on.
+            var clipNodes = new Dictionary<AnimationClip, HashSet<string>>();
+            foreach (var clip in analysis.AllClips)
+                if (!clip.isHumanMotion)
+                    clipNodes[clip] = new HashSet<string>(AnimationUtility.GetCurveBindings(clip)
+                        .Where(b => b.type == typeof(Transform) && !string.IsNullOrEmpty(b.path))
+                        .Select(b => b.path.Substring(b.path.LastIndexOf('/') + 1)), StringComparer.Ordinal);
+            var animatedNodes = new HashSet<string>(clipNodes.Values.SelectMany(n => n), StringComparer.Ordinal);
+
             // Candidates keep plain data only. Holding the GameObjects would pin every model's
             // meshes and textures; the chosen characters are reloaded by path at the end.
-            // A character is identified by the skinned mesh assets it renders, so the same model saved as
+            // A character is identified by the mesh assets it renders, so the same model saved as
             // several prefabs (one per render pipeline) or shipped as its source FBX is recorded once.
             var candidates = new List<(string path, string name, string meshKey, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
             var rigByPath = new Dictionary<string, RigShape>();
@@ -95,16 +105,28 @@ namespace ShowcaseHarness.Editor
             {
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 if (go == null) return;
+                var anim = go.GetComponentInChildren<Animator>(true);
                 var smrs = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                if (smrs.Length > 0)
+                var meshes = smrs.Select(s => (mesh: s.sharedMesh, name: s.name)).ToList();
+                var skinBones = smrs.SelectMany(s => s.bones).Where(b => b != null).Select(b => b.name).ToList();
+                if (smrs.Length == 0 && anim != null)
                 {
-                    var anim = go.GetComponentInChildren<Animator>(true);
+                    foreach (var filter in go.GetComponentsInChildren<MeshFilter>(true))
+                    {
+                        var node = RiddenNode(filter.transform, go.transform, animatedNodes);
+                        if (node == null || filter.sharedMesh == null || !filter.TryGetComponent<MeshRenderer>(out _)) continue;
+                        meshes.Add((filter.sharedMesh, filter.name));
+                        skinBones.Add(node.name);
+                    }
+                }
+                if (meshes.Count > 0)
+                {
                     bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
                     bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) &&
                         (IsAnimationFolder(path, rootDir) || IsModelAtClipName(path));
-                    var meshKey = string.Join(",", smrs.Select(s => MeshKey(s, path)).OrderBy(x => x, StringComparer.Ordinal));
-                    candidates.Add((path, go.name, meshKey, smrs.Length, isPrefab, isHuman, isAnimModel));
-                    rigByPath[path] = RigShape.Of(go, smrs, isHuman);
+                    var meshKey = string.Join(",", meshes.Select(m => MeshKey(m.mesh, m.name, path)).OrderBy(x => x, StringComparer.Ordinal));
+                    candidates.Add((path, go.name, meshKey, meshes.Count, isPrefab, isHuman, isAnimModel));
+                    rigByPath[path] = RigShape.Of(go, skinBones, isHuman);
                 }
                 ReleaseLoadedAssets();
             }
@@ -149,16 +171,26 @@ namespace ShowcaseHarness.Editor
                 }
 
                 // The character whose folder holds a clip: the deepest entity root above it, or -1.
-                int OwnerOf(string clipPath)
+                // Characters sharing that folder split its clips by the nodes each clip moves.
+                // With a rig type given, only characters of that rig are considered.
+                int OwnerOf((AnimationClip clip, string path, string relAlnum) entry, bool? humanRig = null)
                 {
-                    int owner = -1;
+                    int owner = -1, ownerHits = 0;
+                    clipNodes.TryGetValue(entry.clip, out var nodes);
                     for (int i = 0; i < chosen.Count; i++)
                     {
                         var erd = chosen[i].entityRootDir;
-                        if (erd.Length > commonRoot.Length &&
-                            (owner < 0 || erd.Length > chosen[owner].entityRootDir.Length) &&
-                            clipPath.StartsWith(erd + "/", StringComparison.OrdinalIgnoreCase))
+                        if ((humanRig != null && chosen[i].isHuman != humanRig) ||
+                            erd.Length <= commonRoot.Length ||
+                            !entry.path.StartsWith(erd + "/", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        int hits = nodes == null ? 0 : nodes.Count(rigByPath[chosen[i].path].Rest.ContainsKey);
+                        int depth = owner < 0 ? -1 : chosen[owner].entityRootDir.Length;
+                        if (erd.Length > depth || (erd.Length == depth && hits > ownerHits))
+                        {
                             owner = i;
+                            ownerHits = hits;
+                        }
                     }
                     return owner;
                 }
@@ -181,8 +213,13 @@ namespace ShowcaseHarness.Editor
                         else
                             return;
                     }
-                    // A clip filed under a character of the other rig type belongs to that character, and this rig cannot play it.
-                    rigClips = rigClips.Where(e => { int o = OwnerOf(e.path); return o < 0 || chosen[o].isHuman == humanRig; }).ToList();
+                    // A clip filed deeper under a character of the other rig type belongs to that character, and this rig
+                    // cannot play it. Characters of both rig types can share a folder; each then keeps the clips of its rig.
+                    rigClips = rigClips.Where(e =>
+                    {
+                        int any = OwnerOf(e), own = OwnerOf(e, humanRig);
+                        return any < 0 || (own >= 0 && chosen[own].entityRootDir.Length == chosen[any].entityRootDir.Length);
+                    }).ToList();
                     if (rigClips.Count == 0) return;
 
                     if (poolIndices.Count == 1)
@@ -195,7 +232,7 @@ namespace ShowcaseHarness.Editor
                     var matchedStrictIndices = new HashSet<int>();
                     foreach (var clipEntry in rigClips)
                     {
-                        int bestIdx = OwnerOf(clipEntry.path);
+                        int bestIdx = OwnerOf(clipEntry, humanRig);
                         if (bestIdx >= 0)
                         {
                             groupsByIndex[bestIdx].Clips.Add(clipEntry.clip);
@@ -682,14 +719,13 @@ namespace ShowcaseHarness.Editor
             public HashSet<string> SkinBones;
             public Dictionary<string, Vector3> Rest;
 
-            public static RigShape Of(GameObject go, SkinnedMeshRenderer[] smrs, bool isHuman)
+            public static RigShape Of(GameObject go, IEnumerable<string> skinBones, bool isHuman)
             {
                 var rest = new Dictionary<string, Vector3>();
                 foreach (var t in go.GetComponentsInChildren<Transform>(true))
                     if (!rest.ContainsKey(t.name))
                         rest[t.name] = t.localPosition;
-                var bones = new HashSet<string>(smrs.SelectMany(s => s.bones).Where(b => b != null).Select(b => b.name));
-                return new RigShape { IsHuman = isHuman, SkinBones = bones, Rest = rest };
+                return new RigShape { IsHuman = isHuman, SkinBones = new HashSet<string>(skinBones), Rest = rest };
             }
 
             // Humanoid clips retarget to any humanoid; generic clips bind by name, so every bone this
@@ -701,11 +737,20 @@ namespace ShowcaseHarness.Editor
                 SkinBones.Where(other.Rest.ContainsKey).Sum(b => Vector3.Distance(Rest[b], other.Rest[b]));
         }
 
-        private static string MeshKey(SkinnedMeshRenderer smr, string ownerPath)
+        private static string MeshKey(Mesh mesh, string rendererName, string ownerPath)
         {
-            if (smr.sharedMesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(smr.sharedMesh, out string guid, out long localId))
+            if (mesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long localId))
                 return guid + ":" + localId;
-            return (smr.sharedMesh != null ? smr.sharedMesh.name : smr.name) + "@" + ownerPath;
+            return (mesh != null ? mesh.name : rendererName) + "@" + ownerPath;
+        }
+
+        // The nearest node at or above a rigid mesh, below the model root, that a clip moves.
+        private static Transform RiddenNode(Transform mesh, Transform root, HashSet<string> animatedNodes)
+        {
+            for (var t = mesh; t != null && t != root; t = t.parent)
+                if (animatedNodes.Contains(t.name))
+                    return t;
+            return null;
         }
 
         private static readonly HashSet<string> UrpFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "urp", "universal", "universalrp", "lwrp" };
