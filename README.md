@@ -48,7 +48,7 @@ When several characters share one rig and the pack's clips all go to one of them
 | 24 | 336864 | Iron Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.13° / 0.11 cm | [336864-iron-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336864-iron-golem) |
 | 25 | 290679 | KayKit - Adventurers Character Pack (for Unity) | Verified | 333 (11 chars) | extra:1 attach:10 · max 0.00° / 0.00 cm | [290679-kaykit-adventurers-character-pack-for-unity](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290679-kaykit-adventurers-character-pack-for-unity) |
 | 26 | 288957 | Low-Poly Medieval Fantasy Heroes - Basic Pack | Verified | 20 (3 chars) | extra:2 attach:120 · max 0.00° / 0.00 cm | [288957-low-poly-medieval-fantasy-heroes-basic-pack](https://github.com/IAFahim/sa-animation-showcase/releases/tag/288957-low-poly-medieval-fantasy-heroes-basic-pack) |
-| 27 | 295823 | Realistic 3D Giant Character | Pending | - | - | - |
+| 27 | 295823 | Realistic 3D Giant Character | No animations | 0 (model only) | - | - |
 | 28 | 335992 | Stone Golem | Verified | 14 (1 chars) | extra:7 attach:1 · max 0.13° / 0.13 cm | [335992-stone-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/335992-stone-golem) |
 | 29 | 290519 | Stylized Demon Boss | Verified | 57 (1 chars) | extra:4 attach:3 · max 0.10° / 0.01 cm | [290519-stylized-demon-boss](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290519-stylized-demon-boss) |
 | 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Pending | - | - | - |
