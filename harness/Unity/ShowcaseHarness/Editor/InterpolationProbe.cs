@@ -92,6 +92,10 @@ namespace ShowcaseHarness.Editor
                 var count = skeleton.Count;
                 var parents = skeleton.Select(t => skeleton.IndexOf(t.parent)).ToArray();
                 var rigId = (Unity.Entities.Hash128)Call("RigId", root, skeleton);
+                // The bake folds motion of the animated root object into the top bones, so Unity is read in
+                // the root's rest frame: world transforms relative to where the root stood before sampling.
+                var rootRestInv = root.worldToLocalMatrix;
+                var rootRestRotInv = Quaternion.Inverse(root.rotation);
                 foreach (var clip in group.Clips)
                 {
                     if (!string.IsNullOrEmpty(clipFilter) && !clip.name.Contains(clipFilter))
@@ -113,17 +117,23 @@ namespace ShowcaseHarness.Editor
                         for (var s = 0; s <= steps; s++)
                         {
                             var t = Mathf.Min(clip.length, s / (float)ProbeHz);
+                            // Humanoid sampling depends on the pose left by the previous sample, so each
+                            // sample starts from rest like the bake's captures do.
+                            for (var i = 0; i < all.Length; i++)
+                            {
+                                all[i].localPosition = rest[i].Position; all[i].localRotation = rest[i].Rotation; all[i].localScale = rest[i].Scale;
+                            }
                             clip.SampleAnimation(root.gameObject, t);
                             var frame = baked.Duration > 0f ? Mathf.Clamp01(t / baked.Duration) * (baked.FrameCount - 1) : 0f;
                             var first = Mathf.Min((int)frame, baked.FrameCount - 1);
                             var next = Mathf.Min(first + 1, baked.FrameCount - 1);
                             for (var b = 0; b < count; b++)
                             {
-                                unity[b] = new SA.BonePose { Position = skeleton[b].localPosition, Rotation = skeleton[b].localRotation, Scale = skeleton[b].localScale };
+                                unity[b] = new SA.BonePose { Position = rootRestInv.MultiplyPoint3x4(skeleton[b].position), Rotation = rootRestRotInv * skeleton[b].rotation, Scale = 1f };
                                 sa[b] = SA.Sampling.At(ref baked, count, b, frame);
                                 lin[b] = SA.PoseAlgebra.Lerp(baked.Samples[first * count + b], baked.Samples[next * count + b], frame - first);
                             }
-                            var mu = ModelSpace(unity, parents);
+                            var mu = unity;
                             var ms = ModelSpace(sa, parents);
                             var ml = ModelSpace(lin, parents);
                             float rot = 0f, pos = 0f, linRot = 0f, linPos = 0f;

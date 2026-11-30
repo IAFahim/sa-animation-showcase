@@ -273,7 +273,9 @@ namespace ShowcaseHarness
                         clipSec = 0f;
                     if (f == clipFrames - 1 && loops == 1 && totalSec >= duration - 2f / Fps)
                         clipSec = duration;
-                    float phase = Mathf.Clamp01(clipSec / duration);
+                    // A clip shorter than the 0.1 s display window holds its last pose, as SampleAnimation does
+                    // past clip.length, so the phase is taken against the clip's own length.
+                    float phase = clip.length > 0f ? Mathf.Clamp01(clipSec / clip.length) : 0f;
 
                     RestoreLeftRestPose();
                     clip.SampleAnimation(leftSampleTarget, clipSec);
