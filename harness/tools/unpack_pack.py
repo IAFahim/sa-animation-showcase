@@ -14,7 +14,7 @@ ACTIVE_PACK = PROJECT / "Assets" / "ActivePack"
 SA_MATERIALS = PROJECT / "Assets" / "SA" / "Materials"
 GENERATED = PROJECT / "Assets" / "ShowcaseHarness" / "Generated"
 MANIFEST = PROJECT / "Packages" / "manifest.json"
-MANIFEST_BASE = pathlib.Path(__file__).resolve().parents[1] / "Unity" / "manifest.json"
+MANIFEST_BASE = PROJECT / "UserSettings" / "sa-manifest.base.json"  # the project's own manifest, saved before the first pack touches it
 GUID = re.compile(r"[0-9a-fA-F]{32}")
 
 
@@ -28,6 +28,9 @@ def safe_remove(path: pathlib.Path) -> None:
 def clean_workspace() -> None:
     if MANIFEST_BASE.exists():
         shutil.copy2(MANIFEST_BASE, MANIFEST)
+    else:
+        MANIFEST_BASE.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(MANIFEST, MANIFEST_BASE)
     for p in [
         ACTIVE_PACK,
         PROJECT / "Assets" / "ActivePack.meta",

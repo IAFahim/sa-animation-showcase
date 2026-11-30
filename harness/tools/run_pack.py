@@ -12,7 +12,7 @@ import time
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
 REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
 STAGE_DIR = pathlib.Path(os.environ.get("SA_STAGE_DIR", pathlib.Path.home() / ".cache" / "sa-pack-stage"))  # a staged .unitypackage can be several GB
-TOOLS_DIR = PROJECT / "Tools"
+TOOLS_DIR = pathlib.Path(__file__).resolve().parent
 README_PATH = pathlib.Path(__file__).resolve().parents[2] / "README.md"
 NIX_HOST = os.environ["SA_PACK_HOST"]
 NIX_PACKS = os.environ["SA_PACK_DIR"]

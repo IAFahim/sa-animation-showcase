@@ -30,7 +30,7 @@ python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --na
 python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --name "Frank Slash Pack - 12 Assets" --publish-only
 ```
 
-`Unity/manifest.json` points at local checkouts of `com.sa.unity` and `sa-motion`. Change the `file:` paths to your own.
+`Unity/manifest.json` points at local checkouts of `com.sa.unity` and `sa-motion`. Change the `file:` paths to your own. The first run saves the project's `Packages/manifest.json` to `UserSettings/sa-manifest.base.json` and puts it back after every pack.
 
 Recordings go to `~/.cache/sa-rec/<pkg-id>`; set `SA_REC_DIR` to put them somewhere else. The downloaded `.unitypackage` is staged in `~/.cache/sa-pack-stage/<pkg-id>` (`SA_STAGE_DIR`). Keep both off a RAM-backed `/tmp`: one pack's recordings take about 2 GB, and a staged package can be over 3 GB. If a run stops partway, add `--resume` to the `--record-only` command. A finished part is kept when its character and clip list still match the new plan, even if it now has a different number; any other part is recorded again.
 
