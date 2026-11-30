@@ -106,7 +106,7 @@ def unpack_pack(pkg_id: str, slug: str) -> None:
             shutil.rmtree(stage_dir)
 
 
-def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int) -> dict:
+def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
     if not unity_is_alive():
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
 
@@ -114,7 +114,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         unpack_pack(pkg_id, slug)
 
     rec_root = pathlib.Path(f"/tmp/sa-rec/{pkg_id}")
-    if rec_root.exists():
+    if rec_root.exists() and not resume:
         shutil.rmtree(rec_root)
     pub_dir = rec_root / "pub"
     pub_dir.mkdir(parents=True, exist_ok=True)
@@ -158,41 +158,46 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         for k, (start_clip, end_clip) in enumerate(chunks, start=1):
             part_label = f"char{ci}-{sname}" + (f"-part{k}" if len(chunks) > 1 else "")
             part_dir = rec_root / part_label
-            part_dir.mkdir(parents=True, exist_ok=True)
-
-            wait_for_edit_mode()
-
-            build_code = (
-                f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
-                f"{safe_pkg}, {safe_slug}, {safe_name_json}, {ci}, {start_clip}, {end_clip}, {json.dumps(str(part_dir))});"
-            )
-            build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
-            print(f"[run_pack] Built {part_label} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
-            build_info = json.loads(build_out.splitlines()[-1].strip())
-            if isinstance(build_info, str):
-                build_info = json.loads(build_info)
-            if build_info.get("errors"):
-                raise RuntimeError(f"BuildForCharacter errors in {part_label}: {build_info['errors']}")
-
-            unity_cli(["editor.playmode", "start"], check=True, timeout=60)
-
-            done_flag = part_dir / "done.flag"
-            error_txt = part_dir / "error.txt"
-            deadline = time.time() + 600.0
-            while time.time() < deadline:
-                if error_txt.exists():
-                    raise RuntimeError(f"Recording error in {part_label}: {error_txt.read_text(encoding='utf-8')}")
-                if done_flag.exists():
-                    break
-                if not unity_is_alive():
-                    raise RuntimeError(f"Unity process died during recording of {part_label}")
-                time.sleep(0.5)
-            else:
-                raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
-
-            wait_for_edit_mode(timeout_sec=120.0)
-
             report_path = part_dir / "report.json"
+            if resume and (part_dir / "done.flag").exists() and report_path.exists():
+                print(f"[run_pack] Reusing {part_label}, recorded by an earlier run", flush=True)
+            else:
+                if part_dir.exists():
+                    shutil.rmtree(part_dir)
+                part_dir.mkdir(parents=True)
+
+                wait_for_edit_mode()
+
+                build_code = (
+                    f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
+                    f"{safe_pkg}, {safe_slug}, {safe_name_json}, {ci}, {start_clip}, {end_clip}, {json.dumps(str(part_dir))});"
+                )
+                build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
+                print(f"[run_pack] Built {part_label} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
+                build_info = json.loads(build_out.splitlines()[-1].strip())
+                if isinstance(build_info, str):
+                    build_info = json.loads(build_info)
+                if build_info.get("errors"):
+                    raise RuntimeError(f"BuildForCharacter errors in {part_label}: {build_info['errors']}")
+
+                unity_cli(["editor.playmode", "start"], check=True, timeout=60)
+
+                done_flag = part_dir / "done.flag"
+                error_txt = part_dir / "error.txt"
+                deadline = time.time() + 600.0
+                while time.time() < deadline:
+                    if error_txt.exists():
+                        raise RuntimeError(f"Recording error in {part_label}: {error_txt.read_text(encoding='utf-8')}")
+                    if done_flag.exists():
+                        break
+                    if not unity_is_alive():
+                        raise RuntimeError(f"Unity process died during recording of {part_label}")
+                    time.sleep(0.5)
+                else:
+                    raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
+
+                wait_for_edit_mode(timeout_sec=120.0)
+
             if not report_path.exists():
                 raise RuntimeError(f"Missing report.json in {part_dir}")
             report = json.loads(report_path.read_text(encoding="utf-8"))
@@ -328,12 +333,14 @@ def main() -> None:
     mode.add_argument("--publish-only", action="store_true")
     ap.add_argument("--skip-unpack", action="store_true")
     ap.add_argument("--max-clips", type=int, default=80)
+    ap.add_argument("--resume", action="store_true",
+                    help="keep parts an earlier run finished recording; record only the rest")
     args = ap.parse_args()
 
     if args.publish_only:
         publish_only(args.pkg_id, args.slug, args.name)
     else:
-        record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
+        record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
 
 
 if __name__ == "__main__":
