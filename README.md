@@ -41,7 +41,7 @@ When several characters share one rig and the pack's clips all go to one of them
 | # | Pack ID | Pack Name | Status | Clips | Rig / Extra Bones | Release |
 |---:|---:|---|---|---|---|---|
 | 19 | 330238 | Bird | Verified | 5 (5 chars) | extra:16 attach:15 · max 0.09° / 0.00 cm | [330238-bird](https://github.com/IAFahim/sa-animation-showcase/releases/tag/330238-bird) |
-| 20 | 361930 | Bone Golem | Pending | - | - | - |
+| 20 | 361930 | Bone Golem | Verified | 22 (1 chars) | extra:42 attach:8 · max 0.00° / 0.00 cm | [361930-bone-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/361930-bone-golem) |
 | 21 | 339408 | Fantasy Horned Creature | No animations | 0 (model only) | - | - |
 | 22 | 323101 | Guardians Bundle I | Pending | - | - | - |
 | 23 | 5730 | HEROIC FANTASY CREATURES FULL PACK VOL 1 | Pending | - | - | - |
