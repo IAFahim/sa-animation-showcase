@@ -40,7 +40,7 @@ A pack marked **No animations** ships a rigged model with no animation clips, so
 |---:|---:|---|---|---|---|---|
 | 19 | 330238 | Bird | Verified | 5 (5 chars) | extra:16 attach:15 · max 0.09° / 0.00 cm | [330238-bird](https://github.com/IAFahim/sa-animation-showcase/releases/tag/330238-bird) |
 | 20 | 361930 | Bone Golem | Pending | - | - | - |
-| 21 | 339408 | Fantasy Horned Creature | Pending | - | - | - |
+| 21 | 339408 | Fantasy Horned Creature | No animations | 0 (model only) | - | - |
 | 22 | 323101 | Guardians Bundle I | Pending | - | - | - |
 | 23 | 5730 | HEROIC FANTASY CREATURES FULL PACK VOL 1 | Pending | - | - | - |
 | 24 | 336864 | Iron Golem | Pending | - | - | - |
