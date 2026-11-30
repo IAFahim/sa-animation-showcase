@@ -246,6 +246,7 @@ namespace ShowcaseHarness.Editor
                     asset_path = cg.AssetPath ?? "",
                     clip_count = cg.Clips.Count,
                     is_fallback = cg.IsFallback,
+                    clips_from = cg.ClipsFrom ?? "",
                 });
                 planned.Add(new PlannedCharacterEntry
                 {
@@ -340,6 +341,7 @@ namespace ShowcaseHarness.Editor
             public string asset_path;
             public int clip_count;
             public bool is_fallback;
+            public string clips_from;
         }
 
         [Serializable]

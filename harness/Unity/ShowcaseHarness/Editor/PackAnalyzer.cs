@@ -34,6 +34,7 @@ namespace ShowcaseHarness.Editor
             public GameObject Prefab;
             public List<AnimationClip> Clips = new List<AnimationClip>();
             public bool IsFallback;
+            public string ClipsFrom;
         }
 
         public class PackAnalysis
@@ -89,6 +90,7 @@ namespace ShowcaseHarness.Editor
             // A character is identified by the skinned mesh assets it renders, so the same model saved as
             // several prefabs (one per render pipeline) or shipped as its source FBX is recorded once.
             var candidates = new List<(string path, string name, string meshKey, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
+            var rigByPath = new Dictionary<string, RigShape>();
             void AddCandidate(string path, bool isPrefab)
             {
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -101,6 +103,7 @@ namespace ShowcaseHarness.Editor
                     bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) && IsAnimationFolder(path, rootDir);
                     var meshKey = string.Join(",", smrs.Select(s => MeshKey(s, path)).OrderBy(x => x, StringComparer.Ordinal));
                     candidates.Add((path, go.name, meshKey, smrs.Length, isPrefab, isHuman, isAnimModel));
+                    rigByPath[path] = RigShape.Of(go, smrs, isHuman);
                 }
                 ReleaseLoadedAssets();
             }
@@ -302,7 +305,26 @@ namespace ShowcaseHarness.Editor
                 AssignRigClips(true);
                 AssignRigClips(false);
 
-                foreach (var group in groupsByIndex)
+                // A character left without clips (another model on the same rig took them) still gets
+                // a short spread of the closest rig's clips, so its skinning, textures and props are recorded.
+                var animated = groupsByIndex.Where(g => g.Clips.Count > 0).ToList();
+                foreach (var group in groupsByIndex.Where(g => g.Clips.Count == 0))
+                {
+                    var shape = rigByPath[group.AssetPath];
+                    var source = animated
+                        .Where(g => shape.FitsOn(rigByPath[g.AssetPath]))
+                        .OrderBy(g => shape.Distance(rigByPath[g.AssetPath]))
+                        .FirstOrDefault();
+                    if (source == null)
+                        continue;
+                    var sorted = source.Clips.OrderBy(c => c.name, StringComparer.OrdinalIgnoreCase).ToList();
+                    var take = Math.Min(SkinCheckClips, sorted.Count);
+                    for (int i = 0; i < take; i++)
+                        group.Clips.Add(sorted[take == 1 ? 0 : (int)Math.Round(i * (sorted.Count - 1) / (double)(take - 1))]);
+                    group.ClipsFrom = source.Name;
+                }
+
+                foreach (var group in groupsByIndex.OrderBy(g => g.ClipsFrom != null))
                 {
                     if (group.Clips.Count == 0)
                         continue;
@@ -614,6 +636,34 @@ namespace ShowcaseHarness.Editor
                 tris.Add(v0); tris.Add(v0 + 1); tris.Add(v0 + 2);
                 tris.Add(v0); tris.Add(v0 + 2); tris.Add(v0 + 3);
             }
+        }
+
+        const int SkinCheckClips = 6;
+
+        // The bones a model skins with and the rest position of every transform, kept as plain data.
+        private sealed class RigShape
+        {
+            public bool IsHuman;
+            public HashSet<string> SkinBones;
+            public Dictionary<string, Vector3> Rest;
+
+            public static RigShape Of(GameObject go, SkinnedMeshRenderer[] smrs, bool isHuman)
+            {
+                var rest = new Dictionary<string, Vector3>();
+                foreach (var t in go.GetComponentsInChildren<Transform>(true))
+                    if (!rest.ContainsKey(t.name))
+                        rest[t.name] = t.localPosition;
+                var bones = new HashSet<string>(smrs.SelectMany(s => s.bones).Where(b => b != null).Select(b => b.name));
+                return new RigShape { IsHuman = isHuman, SkinBones = bones, Rest = rest };
+            }
+
+            // Humanoid clips retarget to any humanoid; generic clips bind by name, so every bone this
+            // model skins with must exist on the rig the clips were authored for.
+            public bool FitsOn(RigShape other) =>
+                IsHuman == other.IsHuman && (IsHuman || (SkinBones.Count > 0 && SkinBones.All(other.Rest.ContainsKey)));
+
+            public float Distance(RigShape other) =>
+                SkinBones.Where(other.Rest.ContainsKey).Sum(b => Vector3.Distance(Rest[b], other.Rest[b]));
         }
 
         private static string MeshKey(SkinnedMeshRenderer smr, string ownerPath)

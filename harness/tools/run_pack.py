@@ -269,6 +269,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         "slug": slug,
         "name": name,
         "characters": len(characters),
+        "skin_checks": {str(ch["name"]): str(ch["clips_from"]) for ch in characters if ch.get("clips_from")},
         "parts": parts_summary,
         "contact_sheets": contact_sheets,
     }

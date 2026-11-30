@@ -183,8 +183,11 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
     if not report_files:
         raise RuntimeError(f"No *_parity_report.json files found in {pub_dir}")
 
+    summary_path = pub_dir / "pack_summary.json"
+    skin_checks = json.loads(summary_path.read_text(encoding="utf-8")).get("skin_checks", {}) if summary_path.exists() else {}
     total_clips = 0
     total_passed = 0
+    skin_check_clips = 0
     overall_max_rot = 0.0
     overall_max_pos = 0.0
     mad_sum = 0.0
@@ -225,8 +228,11 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
                     f"Clip parity gate failed in {rpt_path.name}: {c.get('character')} / {c.get('clip')} "
                     f"status={c.get('status')} rot={rot:.4f} pos={pos:.4f}"
                 )
-            total_clips += 1
-            total_passed += 1
+            if report.get("character_name", "") in skin_checks:
+                skin_check_clips += 1
+            else:
+                total_clips += 1
+                total_passed += 1
             overall_max_rot = max(overall_max_rot, rot)
             overall_max_pos = max(overall_max_pos, pos)
             mad_sum += mad
@@ -258,7 +264,7 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
         else:
             part_sections.append(build_part_notes(report, stream_info, stem))
 
-    mean_mad = mad_sum / max(1, total_clips)
+    mean_mad = mad_sum / max(1, total_clips + skin_check_clips)
     header_lines = [
         f"# {name}",
         "",
@@ -266,6 +272,9 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
         "- **Side-by-Side Layout:** Left = `Unity Built-in (Animator)` | Right = `SA ECS (GPU Skinning + SA/Skinned Lit)`",
         f"- **Characters / Parts:** {len(characters_seen)} character(s), {len(report_files)} video part(s)",
         f"- **Total Clips Verified:** {total_passed}/{total_clips} PASS (0 FAIL)",
+        *([f"- **Skin Checks:** {len(skin_checks)} more character(s) on a shared rig play a spread of its clips "
+           f"({skin_check_clips} recordings, all PASS): "
+           + ", ".join(f"{c} (clips from {src})" for c, src in skin_checks.items())] if skin_checks else []),
         f"- **Max Extra Bones / Rigid Attachments:** {max_extra} / {max_rigid}",
         f"- **Overall Max Bone Parity Error:** {overall_max_rot:.3f}° / {overall_max_pos:.3f} cm (gate: `<= 1.0° / 1.0 cm`)",
         f"- **Mean Mid-Clip Visual MAD:** {mean_mad:.4f}",

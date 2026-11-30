@@ -9,6 +9,8 @@ Every GitHub Release corresponds to one Asset Store pack and contains:
 
 A pack marked **No animations** ships a rigged model with no animation clips, so it has nothing to compare and gets no release.
 
+When several characters share one rig and the pack's clips all go to one of them, each of the others plays a spread of 6 of those clips as a skin check, so its mesh, textures and props are recorded too. The Clips column counts each animation once.
+
 > **Note:** No proprietary Asset Store models, animations, textures, or `.unitypackage` files are stored in this repository or its releases. Only verification videos, contact sheets, and parity metrics are published.
 
 ## Releases (32 Packs)
