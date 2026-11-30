@@ -12,6 +12,21 @@ namespace ShowcaseHarness.Editor
 {
     public static class PackAnalyzer
     {
+        // Loading an FBX brings its meshes, materials and textures with it. A large pack has
+        // over a thousand of them, so the scan releases everything it no longer references
+        // every few files instead of holding the whole pack in memory at once.
+        const int ReleaseEvery = 32;
+        static int s_loadsSinceRelease;
+
+        internal static void ReleaseLoadedAssets(bool force = false)
+        {
+            if (!force && ++s_loadsSinceRelease < ReleaseEvery)
+                return;
+            s_loadsSinceRelease = 0;
+            GC.Collect();
+            EditorUtility.UnloadUnusedAssetsImmediate(true);
+        }
+
         public class CharacterGroup
         {
             public string Name;
@@ -59,6 +74,7 @@ namespace ShowcaseHarness.Editor
                         }
                     }
                 }
+                ReleaseLoadedAssets();
             }
             analysis.AllClips = allClips.Values.OrderBy(c => c.name, StringComparer.OrdinalIgnoreCase).ToList();
             var clipEntries = analysis.AllClips.Select(c =>
@@ -68,34 +84,29 @@ namespace ShowcaseHarness.Editor
                 return (clip: c, path: p, relAlnum: StripAlnum(rel));
             }).ToList();
 
-            var candidates = new List<(string path, GameObject go, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
+            // Candidates keep plain data only. Holding the GameObjects would pin every model's
+            // meshes and textures; the chosen characters are reloaded by path at the end.
+            var candidates = new List<(string path, string name, string smrNames, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
+            void AddCandidate(string path, bool isPrefab)
+            {
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (go == null) return;
+                var smrs = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                if (smrs.Length > 0)
+                {
+                    var anim = go.GetComponentInChildren<Animator>(true);
+                    bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
+                    bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) && IsAnimationFolder(path, rootDir);
+                    var smrNames = string.Join(",", smrs.Select(s => s.sharedMesh != null ? s.sharedMesh.name : s.name).OrderBy(x => x));
+                    candidates.Add((path, go.name, smrNames, smrs.Length, isPrefab, isHuman, isAnimModel));
+                }
+                ReleaseLoadedAssets();
+            }
             foreach (var guid in AssetDatabase.FindAssets("t:Prefab", new[] { rootDir }))
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                if (go == null) continue;
-                var smrs = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                if (smrs.Length > 0)
-                {
-                    var anim = go.GetComponentInChildren<Animator>(true);
-                    bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
-                    candidates.Add((path, go, smrs.Length, true, isHuman, false));
-                }
-            }
+                AddCandidate(AssetDatabase.GUIDToAssetPath(guid), true);
             foreach (var guid in AssetDatabase.FindAssets("t:Model", new[] { rootDir }))
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                if (go == null) continue;
-                var smrs = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                if (smrs.Length > 0)
-                {
-                    var anim = go.GetComponentInChildren<Animator>(true);
-                    bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
-                    bool isAnimModel = clipAssetPaths.Contains(path) && IsAnimationFolder(path, rootDir);
-                    candidates.Add((path, go, smrs.Length, false, isHuman, isAnimModel));
-                }
-            }
+                AddCandidate(AssetDatabase.GUIDToAssetPath(guid), false);
+            ReleaseLoadedAssets(force: true);
 
             bool hasDedicatedHumanoid = candidates.Any(c => c.isHuman && !c.isAnimModel);
             bool hasDedicatedGeneric = candidates.Any(c => !c.isHuman && !c.isAnimModel);
@@ -107,17 +118,16 @@ namespace ShowcaseHarness.Editor
             {
                 var seenSig = new HashSet<string>();
                 var prefabsFirst = filteredCandidates.OrderByDescending(c => c.isPrefab).ThenByDescending(c => c.meshCount).ThenBy(c => c.path, StringComparer.Ordinal).ToList();
-                var chosen = new List<(string path, GameObject go, bool isHuman, string entityRootDir, HashSet<string> tokens, bool isAlt)>();
+                var chosen = new List<(string path, string name, bool isHuman, string entityRootDir, HashSet<string> tokens, bool isAlt)>();
                 foreach (var item in prefabsFirst)
                 {
-                    var smrNames = string.Join(",", item.go.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(s => s.sharedMesh != null ? s.sharedMesh.name : s.name).OrderBy(x => x));
                     var entityRootDir = GetEntityRootDir(item.path, rootDir);
-                    var sig = (item.isHuman ? "H:" : "G:") + entityRootDir.ToLowerInvariant() + "|" + smrNames;
+                    var sig = (item.isHuman ? "H:" : "G:") + entityRootDir.ToLowerInvariant() + "|" + item.smrNames;
                     if (seenSig.Add(sig))
                     {
                         var tokens = ExtractTokens(item.path, entityRootDir, rootDir);
-                        bool isAlt = IsAltVariant(item.go.name) || IsAltVariant(Path.GetFileNameWithoutExtension(item.path));
-                        chosen.Add((item.path, item.go, item.isHuman, entityRootDir, tokens, isAlt));
+                        bool isAlt = IsAltVariant(item.name) || IsAltVariant(Path.GetFileNameWithoutExtension(item.path));
+                        chosen.Add((item.path, item.name, item.isHuman, entityRootDir, tokens, isAlt));
                     }
                 }
 
@@ -127,9 +137,8 @@ namespace ShowcaseHarness.Editor
                 {
                     groupsByIndex[i] = new CharacterGroup
                     {
-                        Name = chosen[i].go.name,
+                        Name = chosen[i].name,
                         AssetPath = chosen[i].path,
-                        Prefab = chosen[i].go,
                         IsFallback = false,
                     };
                 }
@@ -293,7 +302,10 @@ namespace ShowcaseHarness.Editor
 
                 foreach (var group in groupsByIndex)
                 {
-                    if (group.Clips.Count > 0)
+                    if (group.Clips.Count == 0)
+                        continue;
+                    group.Prefab = AssetDatabase.LoadAssetAtPath<GameObject>(group.AssetPath);
+                    if (group.Prefab != null)
                         analysis.Characters.Add(group);
                 }
             }
@@ -317,7 +329,11 @@ namespace ShowcaseHarness.Editor
                 var matPath = AssetDatabase.GUIDToAssetPath(guid);
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
                 if (mat != null && UpgradeMaterialToUrpLit(mat))
+                {
                     analysis.UpgradedMaterialCount++;
+                    AssetDatabase.SaveAssetIfDirty(mat);
+                }
+                ReleaseLoadedAssets();
             }
 
             AssetDatabase.SaveAssets();

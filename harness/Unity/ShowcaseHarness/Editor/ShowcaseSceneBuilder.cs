@@ -286,6 +286,7 @@ namespace ShowcaseHarness.Editor
                         if (asset is AnimationClip clip && !clipsByName.ContainsKey(clip.name))
                             clipsByName[clip.name] = clip;
                     clipsByAssetPath[entry.path] = clipsByName;
+                    PackAnalyzer.ReleaseLoadedAssets();
                 }
                 if (!clipsByName.TryGetValue(entry.name, out var found))
                     return null;
