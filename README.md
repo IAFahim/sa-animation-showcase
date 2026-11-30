@@ -47,7 +47,7 @@ A pack marked **No animations** ships a rigged model with no animation clips, so
 | 25 | 290679 | KayKit - Adventurers Character Pack (for Unity) | Pending | - | - | - |
 | 26 | 288957 | Low-Poly Medieval Fantasy Heroes - Basic Pack | Pending | - | - | - |
 | 27 | 295823 | Realistic 3D Giant Character | Pending | - | - | - |
-| 28 | 335992 | Stone Golem | Pending | - | - | - |
+| 28 | 335992 | Stone Golem | Verified | 14 (1 chars) | extra:7 attach:1 · max 0.13° / 0.13 cm | [335992-stone-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/335992-stone-golem) |
 | 29 | 290519 | Stylized Demon Boss | Verified | 57 (1 chars) | extra:4 attach:3 · max 0.10° / 0.01 cm | [290519-stylized-demon-boss](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290519-stylized-demon-boss) |
 | 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Pending | - | - | - |
 | 31 | 318325 | Stylized Magic Construct | Verified | 37 (1 chars) | extra:24 attach:4 · max 0.09° / 0.00 cm | [318325-stylized-magic-construct](https://github.com/IAFahim/sa-animation-showcase/releases/tag/318325-stylized-magic-construct) |
