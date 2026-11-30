@@ -48,7 +48,7 @@ A pack marked **No animations** ships a rigged model with no animation clips, so
 | 26 | 288957 | Low-Poly Medieval Fantasy Heroes - Basic Pack | Pending | - | - | - |
 | 27 | 295823 | Realistic 3D Giant Character | Pending | - | - | - |
 | 28 | 335992 | Stone Golem | Pending | - | - | - |
-| 29 | 290519 | Stylized Demon Boss | Pending | - | - | - |
+| 29 | 290519 | Stylized Demon Boss | Verified | 57 (1 chars) | extra:4 attach:3 · max 0.10° / 0.01 cm | [290519-stylized-demon-boss](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290519-stylized-demon-boss) |
 | 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Pending | - | - | - |
 | 31 | 318325 | Stylized Magic Construct | Pending | - | - | - |
 | 32 | 336692 | Wooden Golem | Pending | - | - | - |
