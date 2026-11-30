@@ -51,6 +51,6 @@ When several characters share one rig and the pack's clips all go to one of them
 | 27 | 295823 | Realistic 3D Giant Character | No animations | 0 (model only) | - | - |
 | 28 | 335992 | Stone Golem | Verified | 14 (1 chars) | extra:7 attach:1 · max 0.13° / 0.13 cm | [335992-stone-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/335992-stone-golem) |
 | 29 | 290519 | Stylized Demon Boss | Verified | 57 (1 chars) | extra:4 attach:3 · max 0.10° / 0.01 cm | [290519-stylized-demon-boss](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290519-stylized-demon-boss) |
-| 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Pending | - | - | - |
+| 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Verified | 190 (16 chars) | extra:19 attach:7 · max 0.01° / 0.01 cm | [223142-stylized-fantasy-enemy-npc-bundle-2](https://github.com/IAFahim/sa-animation-showcase/releases/tag/223142-stylized-fantasy-enemy-npc-bundle-2) |
 | 31 | 318325 | Stylized Magic Construct | Verified | 37 (1 chars) | extra:24 attach:4 · max 0.09° / 0.00 cm | [318325-stylized-magic-construct](https://github.com/IAFahim/sa-animation-showcase/releases/tag/318325-stylized-magic-construct) |
 | 32 | 336692 | Wooden Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.13° / 0.12 cm | [336692-wooden-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336692-wooden-golem) |
