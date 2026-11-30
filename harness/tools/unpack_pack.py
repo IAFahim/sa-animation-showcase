@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import shutil
 import tarfile
 
@@ -14,6 +15,7 @@ SA_MATERIALS = PROJECT / "Assets" / "SA" / "Materials"
 GENERATED = PROJECT / "Assets" / "ShowcaseHarness" / "Generated"
 MANIFEST = PROJECT / "Packages" / "manifest.json"
 MANIFEST_BASE = pathlib.Path(__file__).resolve().parents[1] / "Unity" / "manifest.json"
+GUID = re.compile(r"[0-9a-fA-F]{32}")
 
 
 def safe_remove(path: pathlib.Path) -> None:
@@ -31,6 +33,8 @@ def clean_workspace() -> None:
         PROJECT / "Assets" / "ActivePack.meta",
         SA_MATERIALS,
         PROJECT / "Assets" / "SA" / "Materials.meta",
+        PROJECT / "Assets" / "SA" / "Shaders",
+        PROJECT / "Assets" / "SA" / "Shaders.meta",
         GENERATED,
         PROJECT / "Assets" / "ShowcaseHarness" / "Generated.meta",
         REC_DIR,
@@ -53,13 +57,16 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
     if meta_file.exists():
         meta_info = json.loads(meta_file.read_text(encoding="utf-8"))
 
-    entries = {}
-    with tarfile.open(pkg_file, "r:*") as tf:
-        for member in tf.getmembers():
+    staging = PROJECT / "Temp" / "sa-unpack"  # one asset at a time to disk: a pack can be larger than free memory
+    safe_remove(staging)
+    staging.mkdir(parents=True)
+    paths = {}
+    with tarfile.open(pkg_file, "r|*") as tf:
+        for member in tf:
             if not member.isfile():
                 continue
             parts = pathlib.PurePosixPath(member.name.lstrip("./")).parts
-            if len(parts) < 2:
+            if len(parts) < 2 or not GUID.fullmatch(parts[0]):
                 continue
             guid, kind = parts[0], parts[1]
             if kind not in ("pathname", "asset", "asset.meta"):
@@ -67,17 +74,17 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
             f = tf.extractfile(member)
             if f is None:
                 continue
-            entries.setdefault(guid, {})[kind] = f.read()
+            if kind == "pathname":
+                paths[guid] = f.read().decode("utf-8", errors="replace")
+            else:
+                with open(staging / f"{guid}.{kind}", "wb") as out:
+                    shutil.copyfileobj(f, out, 1 << 20)
 
     written = 0
     dirs_created = 0
     skipped = 0
-    for guid, blobs in entries.items():
-        raw_path = blobs.get("pathname")
-        if not raw_path:
-            skipped += 1
-            continue
-        rel = raw_path.decode("utf-8", errors="replace").splitlines()[0].strip().replace("\\", "/")
+    for guid, raw_path in paths.items():
+        rel = raw_path.splitlines()[0].strip().replace("\\", "/") if raw_path.strip() else ""
         rel = rel.lstrip("/")
         if rel.startswith("Assets/"):
             rel = rel[len("Assets/"):]
@@ -93,20 +100,22 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
             continue
         dest = ACTIVE_PACK.joinpath(*parts)
 
-        asset_bytes = blobs.get("asset")
-        meta_bytes = blobs.get("asset.meta")
-        if asset_bytes is not None:
+        asset_file = staging / f"{guid}.asset"
+        meta_file = staging / f"{guid}.asset.meta"
+        if asset_file.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(asset_bytes)
+            shutil.move(asset_file, dest)
             written += 1
         else:
             dest.mkdir(parents=True, exist_ok=True)
             dirs_created += 1
 
-        if meta_bytes is not None:
+        if meta_file.exists():
             meta_dest = pathlib.Path(str(dest) + ".meta")
             meta_dest.parent.mkdir(parents=True, exist_ok=True)
-            meta_dest.write_bytes(meta_bytes)
+            shutil.move(meta_file, meta_dest)
+    skipped += sum(1 for f in staging.glob("*.asset") if f.stem not in paths)
+    safe_remove(staging)
 
     rec_dir = REC_DIR
     rec_dir.mkdir(parents=True, exist_ok=True)
