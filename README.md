@@ -43,7 +43,7 @@ A pack marked **No animations** ships a rigged model with no animation clips, so
 | 21 | 339408 | Fantasy Horned Creature | No animations | 0 (model only) | - | - |
 | 22 | 323101 | Guardians Bundle I | Pending | - | - | - |
 | 23 | 5730 | HEROIC FANTASY CREATURES FULL PACK VOL 1 | Pending | - | - | - |
-| 24 | 336864 | Iron Golem | Pending | - | - | - |
+| 24 | 336864 | Iron Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.13° / 0.11 cm | [336864-iron-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336864-iron-golem) |
 | 25 | 290679 | KayKit - Adventurers Character Pack (for Unity) | Pending | - | - | - |
 | 26 | 288957 | Low-Poly Medieval Fantasy Heroes - Basic Pack | Pending | - | - | - |
 | 27 | 295823 | Realistic 3D Giant Character | Pending | - | - | - |
