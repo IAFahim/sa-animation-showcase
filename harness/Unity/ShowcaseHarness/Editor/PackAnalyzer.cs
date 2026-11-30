@@ -374,18 +374,24 @@ namespace ShowcaseHarness.Editor
             var urpLit = Shader.Find("Universal Render Pipeline/Lit");
             if (urpLit == null) return false;
 
-            Texture mainTex = mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") : mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
-            Vector2 scale = mat.HasProperty("_BaseMap") ? mat.GetTextureScale("_BaseMap") : mat.HasProperty("_MainTex") ? mat.GetTextureScale("_MainTex") : Vector2.one;
-            Vector2 offset = mat.HasProperty("_BaseMap") ? mat.GetTextureOffset("_BaseMap") : mat.HasProperty("_MainTex") ? mat.GetTextureOffset("_MainTex") : Vector2.zero;
-            Color color = mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : mat.HasProperty("_Color") ? mat.GetColor("_Color") : Color.white;
-            Texture bump = mat.HasProperty("_BumpMap") ? mat.GetTexture("_BumpMap") : null;
+            var mainName = FindTexture(mat, AlbedoNames, new[] { "albedo", "diffuse", "basecolor", "base_color", "maintex", "color" });
+            Texture mainTex = mainName != null ? mat.GetTexture(mainName) : null;
+            Vector2 scale = mainName != null ? mat.GetTextureScale(mainName) : Vector2.one;
+            Vector2 offset = mainName != null ? mat.GetTextureOffset(mainName) : Vector2.zero;
+            var colorName = new[] { "_BaseColor", "_Color", "_AlbedoColor", "_MainColor", "_Tint" }.FirstOrDefault(mat.HasProperty);
+            Color color = colorName != null ? mat.GetColor(colorName) : Color.white;
+            var bumpName = FindTexture(mat, new[] { "_BumpMap", "_NormalMap", "_Normal", "_Normals", "_NormalTex" }, new[] { "normal", "bump" });
+            Texture bump = bumpName != null ? mat.GetTexture(bumpName) : null;
             float bumpScale = mat.HasProperty("_BumpScale") ? mat.GetFloat("_BumpScale") : 1f;
-            Texture metMap = mat.HasProperty("_MetallicGlossMap") ? mat.GetTexture("_MetallicGlossMap") : null;
+            var metName = FindTexture(mat, new[] { "_MetallicGlossMap", "_MetallicMap", "_MetallicSmoothness", "_MetallicTex" }, new[] { "metal" });
+            Texture metMap = metName != null ? mat.GetTexture(metName) : null;
             float metallic = mat.HasProperty("_Metallic") ? mat.GetFloat("_Metallic") : 0f;
             float smoothness = mat.HasProperty("_Smoothness") ? mat.GetFloat("_Smoothness") : mat.HasProperty("_Glossiness") ? mat.GetFloat("_Glossiness") : 0.5f;
-            Texture occ = mat.HasProperty("_OcclusionMap") ? mat.GetTexture("_OcclusionMap") : null;
+            var occName = FindTexture(mat, new[] { "_OcclusionMap", "_Occlusion", "_AmbientOcclusion", "_AOMap", "_AO" }, new[] { "occlusion" });
+            Texture occ = occName != null ? mat.GetTexture(occName) : null;
             float occStr = mat.HasProperty("_OcclusionStrength") ? mat.GetFloat("_OcclusionStrength") : 1f;
-            Texture emMap = mat.HasProperty("_EmissionMap") ? mat.GetTexture("_EmissionMap") : null;
+            var emName = FindTexture(mat, new[] { "_EmissionMap", "_Emission", "_EmissiveMap", "_EmissiveColorMap", "_EmissionTex" }, new[] { "emiss" });
+            Texture emMap = emName != null ? mat.GetTexture(emName) : null;
             Color emCol = mat.HasProperty("_EmissionColor") ? mat.GetColor("_EmissionColor") : Color.black;
             bool supportsEmissionKeyword = mat.shader != null && mat.shader.keywordSpace.FindKeyword("_EMISSION").isValid;
             bool emOn = supportsEmissionKeyword
@@ -451,6 +457,29 @@ namespace ShowcaseHarness.Editor
             }
             EditorUtility.SetDirty(mat);
             return true;
+        }
+
+        static readonly string[] AlbedoNames = { "_BaseMap", "_MainTex", "_BaseColorMap", "_Albedo", "_AlbedoMap", "_Diffuse", "_DiffuseMap", "_MainTexture", "_BaseColor_Map", "_Color_Map" };
+        static readonly string[] NotAlbedo = { "normal", "bump", "mask", "emiss", "metal", "rough", "occlusion", "detail", "height", "spec", "gloss", "smooth", "matcap", "cube", "noise", "dissolve" };
+
+        // Packs built with Amplify or custom graphs name their maps freely (_Albedo, _MetallicMap). Known
+        // names come first; otherwise the first assigned texture whose name carries the map's keyword.
+        static string FindTexture(Material mat, string[] names, string[] keywords)
+        {
+            foreach (var name in names)
+                if (mat.HasProperty(name) && mat.GetTexture(name) != null)
+                    return name;
+            bool albedo = names == AlbedoNames;
+            foreach (var name in mat.GetTexturePropertyNames())
+            {
+                var lower = name.ToLowerInvariant();
+                if (mat.GetTexture(name) == null || !keywords.Any(lower.Contains))
+                    continue;
+                if (albedo ? NotAlbedo.Any(lower.Contains) : lower.Contains("detail"))
+                    continue;
+                return name;
+            }
+            return null;
         }
 
         public static GameObject EnsureFallbackHumanoid()

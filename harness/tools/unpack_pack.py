@@ -8,6 +8,7 @@ import tarfile
 
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
 REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
+STAGE_DIR = pathlib.Path(os.environ.get("SA_STAGE_DIR", pathlib.Path.home() / ".cache" / "sa-pack-stage"))  # a staged .unitypackage can be several GB
 ACTIVE_PACK = PROJECT / "Assets" / "ActivePack"
 SA_MATERIALS = PROJECT / "Assets" / "SA" / "Materials"
 GENERATED = PROJECT / "Assets" / "ShowcaseHarness" / "Generated"
@@ -131,7 +132,7 @@ def main() -> None:
     args = ap.parse_args()
     if args.cmd == "clean":
         clean_workspace()
-        safe_remove(pathlib.Path("/tmp/sa-pack-stage"))
+        safe_remove(STAGE_DIR)
         print(json.dumps({"status": "cleaned"}))
     else:
         summary = unpack_unitypackage(args.pkg_dir)

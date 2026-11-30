@@ -11,6 +11,7 @@ import time
 
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
 REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
+STAGE_DIR = pathlib.Path(os.environ.get("SA_STAGE_DIR", pathlib.Path.home() / ".cache" / "sa-pack-stage"))  # a staged .unitypackage can be several GB
 TOOLS_DIR = PROJECT / "Tools"
 README_PATH = pathlib.Path(__file__).resolve().parents[2] / "README.md"
 NIX_HOST = os.environ["SA_PACK_HOST"]
@@ -95,7 +96,7 @@ def split_chunks(total: int, max_clips: int) -> list[tuple[int, int]]:
 
 
 def unpack_pack(pkg_id: str, slug: str) -> None:
-    stage_dir = pathlib.Path(f"/tmp/sa-pack-stage/{pkg_id}")
+    stage_dir = STAGE_DIR / pkg_id
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
