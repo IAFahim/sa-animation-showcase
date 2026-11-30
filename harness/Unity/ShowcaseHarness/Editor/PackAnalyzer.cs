@@ -413,6 +413,9 @@ namespace ShowcaseHarness.Editor
             var sName = mat.shader.name;
             if (sName == "Universal Render Pipeline/Lit" || sName == "Universal Render Pipeline/Simple Lit" || sName == "SA/Skinned Lit")
                 return false;
+            // URP Shader Graphs keep their own look on both sides: SA skins a copy of the graph itself.
+            if (ShaderGraphSkinning.SkinnedShader(mat.shader) != null)
+                return false;
 
             var urpLit = Shader.Find("Universal Render Pipeline/Lit");
             if (urpLit == null) return false;
