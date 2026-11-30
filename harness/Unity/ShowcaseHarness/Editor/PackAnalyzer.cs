@@ -100,7 +100,8 @@ namespace ShowcaseHarness.Editor
                 {
                     var anim = go.GetComponentInChildren<Animator>(true);
                     bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
-                    bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) && IsAnimationFolder(path, rootDir);
+                    bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) &&
+                        (IsAnimationFolder(path, rootDir) || IsModelAtClipName(path));
                     var meshKey = string.Join(",", smrs.Select(s => MeshKey(s, path)).OrderBy(x => x, StringComparer.Ordinal));
                     candidates.Add((path, go.name, meshKey, smrs.Length, isPrefab, isHuman, isAnimModel));
                     rigByPath[path] = RigShape.Of(go, smrs, isHuman);
@@ -113,10 +114,9 @@ namespace ShowcaseHarness.Editor
                 AddCandidate(AssetDatabase.GUIDToAssetPath(guid), false);
             ReleaseLoadedAssets(force: true);
 
-            bool hasDedicatedHumanoid = candidates.Any(c => c.isHuman && !c.isAnimModel);
-            bool hasDedicatedGeneric = candidates.Any(c => !c.isHuman && !c.isAnimModel);
+            // An animation file that still carries its mesh is the same creature as the model whose rig it fits.
             var filteredCandidates = candidates
-                .Where(c => !(c.isAnimModel && (c.isHuman ? hasDedicatedHumanoid : hasDedicatedGeneric)))
+                .Where(c => !(c.isAnimModel && candidates.Any(d => !d.isAnimModel && rigByPath[c.path].FitsOn(rigByPath[d.path]))))
                 .ToList();
 
             if (filteredCandidates.Count > 0)
@@ -148,6 +148,21 @@ namespace ShowcaseHarness.Editor
                     };
                 }
 
+                // The character whose folder holds a clip: the deepest entity root above it, or -1.
+                int OwnerOf(string clipPath)
+                {
+                    int owner = -1;
+                    for (int i = 0; i < chosen.Count; i++)
+                    {
+                        var erd = chosen[i].entityRootDir;
+                        if (erd.Length > commonRoot.Length &&
+                            (owner < 0 || erd.Length > chosen[owner].entityRootDir.Length) &&
+                            clipPath.StartsWith(erd + "/", StringComparison.OrdinalIgnoreCase))
+                            owner = i;
+                    }
+                    return owner;
+                }
+
                 void AssignRigClips(bool humanRig)
                 {
                     var poolIndices = new List<int>();
@@ -166,6 +181,9 @@ namespace ShowcaseHarness.Editor
                         else
                             return;
                     }
+                    // A clip filed under a character of the other rig type belongs to that character, and this rig cannot play it.
+                    rigClips = rigClips.Where(e => { int o = OwnerOf(e.path); return o < 0 || chosen[o].isHuman == humanRig; }).ToList();
+                    if (rigClips.Count == 0) return;
 
                     if (poolIndices.Count == 1)
                     {
@@ -177,19 +195,7 @@ namespace ShowcaseHarness.Editor
                     var matchedStrictIndices = new HashSet<int>();
                     foreach (var clipEntry in rigClips)
                     {
-                        int bestIdx = -1;
-                        int bestRootLen = -1;
-                        foreach (int idx in poolIndices)
-                        {
-                            var erd = chosen[idx].entityRootDir;
-                            if (erd.Length > commonRoot.Length &&
-                                clipEntry.path.StartsWith(erd + "/", StringComparison.OrdinalIgnoreCase) &&
-                                erd.Length > bestRootLen)
-                            {
-                                bestRootLen = erd.Length;
-                                bestIdx = idx;
-                            }
-                        }
+                        int bestIdx = OwnerOf(clipEntry.path);
                         if (bestIdx >= 0)
                         {
                             groupsByIndex[bestIdx].Clips.Add(clipEntry.clip);
@@ -735,6 +741,10 @@ namespace ShowcaseHarness.Editor
             "bodyonly", "weapon", "wpn", "hit", "default", "base", "tpose", "pose",
             "lod", "lod0", "lod1", "lod2", "v1", "v2"
         };
+
+        // Unity's naming convention: "Model@Clip.fbx" holds a clip for Model.
+        private static bool IsModelAtClipName(string assetPath) =>
+            Path.GetFileNameWithoutExtension(assetPath).IndexOf('@') > 0;
 
         private static bool IsAnimationFolder(string assetPath, string rootDir)
         {

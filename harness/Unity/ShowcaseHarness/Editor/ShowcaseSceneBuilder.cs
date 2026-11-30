@@ -256,11 +256,15 @@ namespace ShowcaseHarness.Editor
                     clips = cg.Clips.Select(c => new PlannedClipEntry { path = AssetDatabase.GetAssetPath(c), name = c.name }).ToArray(),
                 });
             }
+            // Clips no character can play, such as a rigid prop's animation, are listed rather than dropped silently.
+            var assigned = new HashSet<AnimationClip>(analysis.Characters.SelectMany(c => c.Clips));
             var summary = JsonUtility.ToJson(new PackInspectSummary
             {
                 characters = list.ToArray(),
                 total_clips = analysis.AllClips.Count,
                 upgraded_materials = analysis.UpgradedMaterialCount,
+                unassigned_clips = analysis.AllClips.Where(c => !assigned.Contains(c))
+                    .Select(c => Path.GetFileName(AssetDatabase.GetAssetPath(c)) + " / " + c.name).ToArray(),
             });
             Directory.CreateDirectory(Path.GetDirectoryName(PackPlanPath));
             File.WriteAllText(PackPlanPath, JsonUtility.ToJson(new PackPlan
@@ -350,6 +354,7 @@ namespace ShowcaseHarness.Editor
             public CharacterInfo[] characters;
             public int total_clips;
             public int upgraded_materials;
+            public string[] unassigned_clips;
         }
 
         [Serializable]

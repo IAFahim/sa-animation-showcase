@@ -84,6 +84,43 @@ def wait_for_edit_mode(timeout_sec: float = 120.0) -> None:
     raise RuntimeError(f"Unity did not return to Edit Mode within {timeout_sec}s (last={last_err})")
 
 
+def recorded_clips(part_dir: pathlib.Path) -> list | None:
+    """Clip names a finished part recorded, or None if the part is unfinished."""
+    report = part_dir / "report.json"
+    if not ((part_dir / "done.flag").exists() and report.exists()):
+        return None
+    return [c.get("clip") for c in json.loads(report.read_text(encoding="utf-8")).get("clips", [])]
+
+
+def reuse_parts(rec_root: pathlib.Path, planned: dict, character_count: int) -> None:
+    """Give every finished part the label the current plan uses for it, and drop the rest.
+
+    A part is the same recording wherever it sits when its character name and clip list are
+    unchanged, so a plan that renumbers characters moves parts instead of re-recording them.
+    """
+    parked = rec_root / ".reuse"
+    if parked.exists():
+        shutil.rmtree(parked)
+    parked.mkdir()
+    finished = {}
+    for d in sorted(p for p in rec_root.glob("char*") if p.is_dir()):
+        clips = recorded_clips(d)
+        if clips is None:
+            shutil.rmtree(d)
+            continue
+        finished[(d.name.split("-", 1)[1], tuple(clips))] = d.rename(parked / d.name)
+    for label, (ci, clips) in planned.items():
+        src = finished.pop((label.split("-", 1)[1], tuple(clips)), None)
+        if src is None:
+            continue
+        dest = src.rename(rec_root / label)
+        report = dest / "report.json"
+        data = json.loads(report.read_text(encoding="utf-8"))
+        data["character_index"], data["character_count"] = ci, character_count
+        report.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    shutil.rmtree(parked)
+
+
 def safe_name(name: str) -> str:
     s = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:32]
     return s or "char"
@@ -147,6 +184,26 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
     if int(pack_info.get("total_clips") or 0) == 0:
         mark_no_animations(pkg_id, rec_root)
         return {"no_animations": True}
+    unassigned = pack_info.get("unassigned_clips") or []
+    if unassigned:
+        print(f"[run_pack] {len(unassigned)} clip(s) no character can play: {', '.join(unassigned)}", flush=True)
+
+    plan = json.loads((PROJECT / "Temp" / "sa" / "showcase-pack-plan.json").read_text(encoding="utf-8"))
+    planned_names = [[c["name"] for c in ch["clips"]] for ch in plan["characters"]]
+    planned_parts = {
+        f"char{ci}-{safe_name(str(ch['name']))}" + (f"-part{k}" if len(chunks) > 1 else ""): (ci, planned_names[ci][a:b + 1])
+        for ch in characters
+        for ci in [int(ch["index"])]
+        for chunks in [split_chunks(int(ch["clip_count"]), max_clips)]
+        for k, (a, b) in enumerate(chunks, start=1)
+    }
+    if resume:
+        reuse_parts(rec_root, planned_parts, len(characters))
+        # Published files of parts the plan no longer has must not reach the release.
+        for f in pub_dir.iterdir():
+            part = f.name.removeprefix(f"{pkg_id}_{slug}_")
+            if part.startswith("char") and not any(part.startswith(l + "_") or part.startswith(l + ".") for l in planned_parts):
+                f.unlink()
 
     contact_sheets = []
     parts_summary = []
@@ -164,7 +221,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
             part_label = f"char{ci}-{sname}" + (f"-part{k}" if len(chunks) > 1 else "")
             part_dir = rec_root / part_label
             report_path = part_dir / "report.json"
-            if resume and (part_dir / "done.flag").exists() and report_path.exists():
+            if resume and recorded_clips(part_dir) == planned_names[ci][start_clip:end_clip + 1]:
                 print(f"[run_pack] Reusing {part_label}, recorded by an earlier run", flush=True)
             else:
                 if part_dir.exists():
@@ -271,6 +328,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         "name": name,
         "characters": len(characters),
         "skin_checks": {str(ch["name"]): str(ch["clips_from"]) for ch in characters if ch.get("clips_from")},
+        "unassigned_clips": unassigned,
         "parts": parts_summary,
         "contact_sheets": contact_sheets,
     }
