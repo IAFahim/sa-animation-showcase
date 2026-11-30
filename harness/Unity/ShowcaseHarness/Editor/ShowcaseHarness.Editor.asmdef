@@ -1,0 +1,28 @@
+{
+    "name": "ShowcaseHarness.Editor",
+    "rootNamespace": "ShowcaseHarness.Editor",
+    "references": [
+        "ShowcaseHarness.Runtime",
+        "SA.Runtime",
+        "SA.Editor",
+        "SA.Motion.Unity",
+        "Unity.Collections",
+        "Unity.Entities",
+        "Unity.Entities.Hybrid",
+        "Unity.Scenes",
+        "Unity.Mathematics",
+        "Unity.Transforms",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

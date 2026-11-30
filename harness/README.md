@@ -1,0 +1,33 @@
+# How the releases are made
+
+This folder is the code that records and checks every release. No Asset Store files are stored here.
+
+## What it does
+
+For one Asset Store pack:
+
+1. `tools/unpack_pack.py` copies the pack's `.unitypackage` into `Assets/ActivePack` of a Unity project. Scripts and dlls are skipped.
+2. `Editor/PackAnalyzer.cs` finds the characters in the pack and gives each one its clips.
+3. `Editor/ShowcaseSceneBuilder.cs` builds one scene per character: the left copy plays each clip with Unity's `Animator`, the right copy is an SA rig (`com.sa.unity`, GPU skinning, Entities Graphics).
+4. `Runtime/ShowcaseRecorder.cs` plays every clip on both sides, frame by frame. It compares every bone (rotation in degrees, position in cm) and the two halves of the picture, and writes `raw.mp4`, `frames.jsonl` and `report.json`.
+5. `tools/run_pack.py` stops if any clip is over **1 degree or 1 cm** on any bone in any frame.
+6. `tools/publish_pack.py` adds the text overlay, makes the contact sheets, backs everything up and creates the GitHub release.
+
+## Run it
+
+You need the newest Unity 7 editor, the `unity` CLI, `ffmpeg`, `gh`, and a Unity project made from `Unity/manifest.json`, with `ShowcaseHarness` in its `Assets` and Vulkan set for Linux.
+
+```sh
+export SA_SHOWCASE_PROJECT=/path/to/project
+export SA_UNITY_EDITOR=/path/to/Editor/Unity
+export SA_PACK_HOST=user@host
+export SA_PACK_DIR=/path/on/host/packs
+export SA_RELEASE_DIR=/path/on/host/releases
+
+"$SA_UNITY_EDITOR" -batchmode -force-vulkan -projectPath "$SA_SHOWCASE_PROJECT" -logFile /tmp/showcase.log &
+
+python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --name "Frank Slash Pack - 12 Assets" --record-only
+python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --name "Frank Slash Pack - 12 Assets" --publish-only
+```
+
+`Unity/manifest.json` points at local checkouts of `com.sa.unity` and `sa-motion`. Change the `file:` paths to your own.

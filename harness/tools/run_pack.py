@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
+TOOLS_DIR = PROJECT / "Tools"
+README_PATH = pathlib.Path(__file__).resolve().parents[2] / "README.md"
+NIX_HOST = os.environ["SA_PACK_HOST"]
+NIX_PACKS = os.environ["SA_PACK_DIR"]
+
+
+def run(cmd, check=True, cwd=None):
+    res = subprocess.run(cmd, text=True, capture_output=True, cwd=cwd)
+    if check and res.returncode != 0:
+        raise RuntimeError(
+            f"Command failed ({res.returncode}): {' '.join(cmd)}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        )
+    return res
+
+
+def unity_cli(args: list[str], check=True, timeout=60):
+    res = subprocess.run(
+        ["unity", "command", "--timeout", str(int(timeout)), "--result-only", *args],
+        text=True, capture_output=True, cwd=PROJECT, timeout=timeout + 30,
+    )
+    if check and res.returncode != 0:
+        raise RuntimeError(
+            f"unity command failed ({res.returncode}): {' '.join(args)}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        )
+    return res
+
+
+def unity_eval(code: str, timeout=60, retries=15, sleep_sec=2.0) -> str:
+    last_err = None
+    for _ in range(retries):
+        try:
+            res = unity_cli(["script", "eval", "--code", code], check=True, timeout=timeout)
+            out_lines = []
+            for ln in res.stdout.splitlines():
+                if ln.startswith("A new version of the Unity CLI") or ln.startswith("Run unity self-update"):
+                    continue
+                out_lines.append(ln)
+            return "\n".join(out_lines).strip()
+        except Exception as e:
+            last_err = e
+            time.sleep(sleep_sec)
+    raise RuntimeError(f"unity_eval failed after {retries} attempts: {last_err}")
+
+
+def unity_is_alive() -> bool:
+    res = subprocess.run(
+        ["pgrep", "-f", os.environ["SA_UNITY_EDITOR"]],
+        text=True, capture_output=True,
+    )
+    return res.returncode == 0
+
+
+def wait_for_edit_mode(timeout_sec: float = 120.0) -> None:
+    deadline = time.time() + timeout_sec
+    last_err = None
+    while time.time() < deadline:
+        try:
+            state = unity_eval(
+                'return $"{UnityEditor.EditorApplication.isPlaying}|{UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode}";',
+                timeout=30, retries=1,
+            ).strip().strip('"')
+            if state == "False|False":
+                return
+            if state.startswith("True|"):
+                unity_cli(["editor.playmode", "stop"], check=False, timeout=30)
+            last_err = f"state={state}"
+        except Exception as e:
+            last_err = str(e)
+        time.sleep(1.0)
+    raise RuntimeError(f"Unity did not return to Edit Mode within {timeout_sec}s (last={last_err})")
+
+
+def safe_name(name: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:32]
+    return s or "char"
+
+
+def split_chunks(total: int, max_clips: int) -> list[tuple[int, int]]:
+    if total <= 0:
+        return []
+    return [(s, min(total - 1, s + max_clips - 1)) for s in range(0, total, max_clips)]
+
+
+def unpack_pack(pkg_id: str, slug: str) -> None:
+    stage_dir = pathlib.Path(f"/tmp/sa-pack-stage/{pkg_id}")
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        run(["rsync", "-av", f"{NIX_HOST}:{NIX_PACKS}/{pkg_id}_{slug}/", f"{stage_dir}/"])
+        run([sys.executable, str(TOOLS_DIR / "unpack_pack.py"), "unpack", str(stage_dir)])
+    finally:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+
+
+def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int) -> dict:
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+
+    if not skip_unpack:
+        unpack_pack(pkg_id, slug)
+
+    rec_root = pathlib.Path(f"/tmp/sa-rec/{pkg_id}")
+    if rec_root.exists():
+        shutil.rmtree(rec_root)
+    pub_dir = rec_root / "pub"
+    pub_dir.mkdir(parents=True, exist_ok=True)
+
+    wait_for_edit_mode()
+
+    safe_pkg = json.dumps(pkg_id)
+    safe_slug = json.dumps(slug)
+    safe_name_json = json.dumps(name)
+    inspect_code = (
+        "UnityEditor.AssetDatabase.Refresh(UnityEditor.ImportAssetOptions.ForceSynchronousImport); "
+        f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.InspectActivePack({safe_pkg}, {safe_slug}, {safe_name_json});"
+    )
+    inspect_raw = unity_eval(inspect_code, timeout=600, retries=10, sleep_sec=2.0)
+    json_line = inspect_raw.splitlines()[-1].strip()
+    pack_info = json.loads(json_line)
+    if isinstance(pack_info, str):
+        pack_info = json.loads(pack_info)
+    characters = pack_info.get("characters", [])
+    if not characters:
+        raise RuntimeError(f"InspectActivePack returned 0 characters for {pkg_id} ({slug}): {pack_info}")
+
+    print(
+        f"[run_pack] {pkg_id} ({slug}): {len(characters)} characters, "
+        f"total_clips={pack_info.get('total_clips')}, upgraded_materials={pack_info.get('upgraded_materials')}",
+        flush=True,
+    )
+
+    contact_sheets = []
+    parts_summary = []
+
+    for ch in characters:
+        ci = int(ch["index"])
+        cname = str(ch["name"])
+        clip_count = int(ch["clip_count"])
+        if clip_count <= 0:
+            raise RuntimeError(f"Character {ci} ({cname}) has 0 clips")
+        chunks = split_chunks(clip_count, max_clips)
+        sname = safe_name(cname)
+
+        for k, (start_clip, end_clip) in enumerate(chunks, start=1):
+            part_label = f"char{ci}-{sname}" + (f"-part{k}" if len(chunks) > 1 else "")
+            part_dir = rec_root / part_label
+            part_dir.mkdir(parents=True, exist_ok=True)
+
+            wait_for_edit_mode()
+
+            build_code = (
+                f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
+                f"{safe_pkg}, {safe_slug}, {safe_name_json}, {ci}, {start_clip}, {end_clip}, {json.dumps(str(part_dir))});"
+            )
+            build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
+            print(f"[run_pack] Built {part_label} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
+            build_info = json.loads(build_out.splitlines()[-1].strip())
+            if isinstance(build_info, str):
+                build_info = json.loads(build_info)
+            if build_info.get("errors"):
+                raise RuntimeError(f"BuildForCharacter errors in {part_label}: {build_info['errors']}")
+
+            unity_cli(["editor.playmode", "start"], check=True, timeout=60)
+
+            done_flag = part_dir / "done.flag"
+            error_txt = part_dir / "error.txt"
+            deadline = time.time() + 600.0
+            while time.time() < deadline:
+                if error_txt.exists():
+                    raise RuntimeError(f"Recording error in {part_label}: {error_txt.read_text(encoding='utf-8')}")
+                if done_flag.exists():
+                    break
+                if not unity_is_alive():
+                    raise RuntimeError(f"Unity process died during recording of {part_label}")
+                time.sleep(0.5)
+            else:
+                raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
+
+            wait_for_edit_mode(timeout_sec=120.0)
+
+            report_path = part_dir / "report.json"
+            if not report_path.exists():
+                raise RuntimeError(f"Missing report.json in {part_dir}")
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            clips = report.get("clips", [])
+            if not clips:
+                raise RuntimeError(f"Zero clips recorded in {report_path}")
+
+            passed = sum(1 for c in clips if c.get("status") == "PASS")
+            max_rot = max(float(c.get("max_bone_rot_deg", 0.0)) for c in clips)
+            max_pos = max(float(c.get("max_bone_pos_cm", 0.0)) for c in clips)
+            mean_mad = sum(float(c.get("mean_pixel_mad", 0.0)) for c in clips) / len(clips)
+            extra_bones = int(report.get("max_extra_bones") or 0)
+            rigid_attach = int(report.get("rigid_attachment_count") or 0)
+
+            print(
+                f"[run_pack] {part_label} parity: {passed}/{len(clips)} PASS | "
+                f"max_rot={max_rot:.4f}deg | max_pos={max_pos:.4f}cm | "
+                f"mean_mad={mean_mad:.4f} | extra_bones={extra_bones} | rigid={rigid_attach}",
+                flush=True,
+            )
+
+            failing = [
+                c for c in clips
+                if c.get("status") != "PASS"
+                or float(c.get("max_bone_rot_deg", 0.0)) > 1.0
+                or float(c.get("max_bone_pos_cm", 0.0)) > 1.0
+            ]
+            if failing:
+                print(f"[run_pack] FAILING CLIPS in {part_label}:", file=sys.stderr, flush=True)
+                for fc in failing:
+                    print(f"  {json.dumps(fc)}", file=sys.stderr, flush=True)
+                raise RuntimeError(f"Parity gate failed for {part_label} ({len(failing)} failing clips)")
+
+            pub_res = run([
+                sys.executable, str(TOOLS_DIR / "publish_pack.py"),
+                "--report", str(report_path),
+                "--video", str(part_dir / "raw.mp4"),
+                "--frames", str(part_dir / "frames.jsonl"),
+                "--out-dir", str(pub_dir),
+                "--part", part_label,
+                "--pre-publish",
+            ])
+            pub_info = json.loads(pub_res.stdout)
+            contact_sheets.append(pub_info["contact_sheet"])
+            parts_summary.append({
+                "part": part_label,
+                "char_index": ci,
+                "char_name": cname,
+                "start_clip": start_clip,
+                "end_clip": end_clip,
+                "clips": len(clips),
+                "passed": passed,
+                "max_rot": max_rot,
+                "max_pos": max_pos,
+                "mean_mad": mean_mad,
+                "extra_bones": extra_bones,
+                "rigid_attachments": rigid_attach,
+                "mp4": pub_info["mp4"],
+                "contact_sheet": pub_info["contact_sheet"],
+                "parity_report": pub_info["parity_report"],
+            })
+
+    summary = {
+        "pkg_id": pkg_id,
+        "slug": slug,
+        "name": name,
+        "characters": len(characters),
+        "parts": parts_summary,
+        "contact_sheets": contact_sheets,
+    }
+    (pub_dir / "pack_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print("\n=== CONTACT SHEETS FOR VISUAL INSPECTION ===", flush=True)
+    for cs in contact_sheets:
+        print(cs, flush=True)
+    return summary
+
+
+def update_readme(pkg_id: str, slug: str, pub_result: dict) -> None:
+    text = README_PATH.read_text(encoding="utf-8")
+    tag = pub_result["release_tag"]
+    url = f"https://github.com/IAFahim/sa-animation-showcase/releases/tag/{tag}"
+    clips_col = f"{pub_result['total_clips']} ({pub_result['characters']} chars)"
+    rig_col = (
+        f"extra:{pub_result['max_extra_bones']} attach:{pub_result['max_rigid_attachments']} · "
+        f"max {pub_result['max_bone_rot_deg']:.2f}° / {pub_result['max_bone_pos_cm']:.2f} cm"
+    )
+    release_col = f"[{tag}]({url})"
+
+    lines = text.splitlines()
+    updated = False
+    for i, ln in enumerate(lines):
+        m = re.match(rf"^\|\s*(\d+)\s*\|\s*{re.escape(pkg_id)}\s*\|\s*([^|]+?)\s*\|", ln)
+        if m:
+            num = m.group(1)
+            pack_name = m.group(2).strip()
+            lines[i] = f"| {num} | {pkg_id} | {pack_name} | Verified | {clips_col} | {rig_col} | {release_col} |"
+            updated = True
+            break
+    if not updated:
+        raise RuntimeError(f"Could not find row for pkg_id={pkg_id} in {README_PATH}")
+    README_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def publish_only(pkg_id: str, slug: str, name: str) -> dict:
+    rec_root = pathlib.Path(f"/tmp/sa-rec/{pkg_id}")
+    pub_dir = rec_root / "pub"
+    res = run([
+        sys.executable, str(TOOLS_DIR / "publish_pack.py"),
+        "--publish-only",
+        "--pkg-id", pkg_id,
+        "--slug", slug,
+        "--name", name,
+        "--pub-dir", str(pub_dir),
+    ])
+    pub_result = json.loads(res.stdout)
+    update_readme(pkg_id, slug, pub_result)
+
+    wait_for_edit_mode()
+    run([sys.executable, str(TOOLS_DIR / "unpack_pack.py"), "clean"])
+    if rec_root.exists():
+        shutil.rmtree(rec_root)
+    print(json.dumps(pub_result, indent=2), flush=True)
+    return pub_result
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pkg-id", required=True)
+    ap.add_argument("--slug", required=True)
+    ap.add_argument("--name", required=True)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--record-only", action="store_true")
+    mode.add_argument("--publish-only", action="store_true")
+    ap.add_argument("--skip-unpack", action="store_true")
+    ap.add_argument("--max-clips", type=int, default=80)
+    args = ap.parse_args()
+
+    if args.publish_only:
+        publish_only(args.pkg_id, args.slug, args.name)
+    else:
+        record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
+
+
+if __name__ == "__main__":
+    main()
