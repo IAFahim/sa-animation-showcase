@@ -46,7 +46,7 @@ When several characters share one rig and the pack's clips all go to one of them
 | 22 | 323101 | Guardians Bundle I | Pending | - | - | - |
 | 23 | 5730 | HEROIC FANTASY CREATURES FULL PACK VOL 1 | Pending | - | - | - |
 | 24 | 336864 | Iron Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.13° / 0.11 cm | [336864-iron-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336864-iron-golem) |
-| 25 | 290679 | KayKit - Adventurers Character Pack (for Unity) | Pending | - | - | - |
+| 25 | 290679 | KayKit - Adventurers Character Pack (for Unity) | Verified | 333 (11 chars) | extra:1 attach:10 · max 0.00° / 0.00 cm | [290679-kaykit-adventurers-character-pack-for-unity](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290679-kaykit-adventurers-character-pack-for-unity) |
 | 26 | 288957 | Low-Poly Medieval Fantasy Heroes - Basic Pack | Pending | - | - | - |
 | 27 | 295823 | Realistic 3D Giant Character | Pending | - | - | - |
 | 28 | 335992 | Stone Golem | Verified | 14 (1 chars) | extra:7 attach:1 · max 0.13° / 0.13 cm | [335992-stone-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/335992-stone-golem) |
