@@ -143,6 +143,9 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         f"total_clips={pack_info.get('total_clips')}, upgraded_materials={pack_info.get('upgraded_materials')}",
         flush=True,
     )
+    if int(pack_info.get("total_clips") or 0) == 0:
+        mark_no_animations(pkg_id, rec_root)
+        return {"no_animations": True}
 
     contact_sheets = []
     parts_summary = []
@@ -276,8 +279,29 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
     return summary
 
 
+NO_ANIMATIONS_EXIT = 3  # record step: the pack has no animation clips, so there is nothing to publish
+
+
+def set_readme_row(pkg_id: str, status: str, clips_col: str, rig_col: str, release_col: str) -> None:
+    lines = README_PATH.read_text(encoding="utf-8").splitlines()
+    for i, ln in enumerate(lines):
+        m = re.match(rf"^\|\s*(\d+)\s*\|\s*{re.escape(pkg_id)}\s*\|\s*([^|]+?)\s*\|", ln)
+        if m:
+            lines[i] = f"| {m.group(1)} | {pkg_id} | {m.group(2).strip()} | {status} | {clips_col} | {rig_col} | {release_col} |"
+            README_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return
+    raise RuntimeError(f"Could not find row for pkg_id={pkg_id} in {README_PATH}")
+
+
+def mark_no_animations(pkg_id: str, rec_root: pathlib.Path) -> None:
+    # A model-only pack has nothing to play side by side, so it gets a README status and no release.
+    set_readme_row(pkg_id, "No animations", "0 (model only)", "-", "-")
+    run([sys.executable, str(TOOLS_DIR / "unpack_pack.py"), "clean"])
+    shutil.rmtree(rec_root, ignore_errors=True)
+    print(f"[run_pack] {pkg_id}: the pack has no animation clips; README marks it 'No animations'", flush=True)
+
+
 def update_readme(pkg_id: str, slug: str, pub_result: dict) -> None:
-    text = README_PATH.read_text(encoding="utf-8")
     tag = pub_result["release_tag"]
     url = f"https://github.com/IAFahim/sa-animation-showcase/releases/tag/{tag}"
     clips_col = f"{pub_result['total_clips']} ({pub_result['characters']} chars)"
@@ -286,20 +310,7 @@ def update_readme(pkg_id: str, slug: str, pub_result: dict) -> None:
         f"max {pub_result['max_bone_rot_deg']:.2f}° / {pub_result['max_bone_pos_cm']:.2f} cm"
     )
     release_col = f"[{tag}]({url})"
-
-    lines = text.splitlines()
-    updated = False
-    for i, ln in enumerate(lines):
-        m = re.match(rf"^\|\s*(\d+)\s*\|\s*{re.escape(pkg_id)}\s*\|\s*([^|]+?)\s*\|", ln)
-        if m:
-            num = m.group(1)
-            pack_name = m.group(2).strip()
-            lines[i] = f"| {num} | {pkg_id} | {pack_name} | Verified | {clips_col} | {rig_col} | {release_col} |"
-            updated = True
-            break
-    if not updated:
-        raise RuntimeError(f"Could not find row for pkg_id={pkg_id} in {README_PATH}")
-    README_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    set_readme_row(pkg_id, "Verified", clips_col, rig_col, release_col)
 
 
 def publish_only(pkg_id: str, slug: str, name: str) -> dict:
@@ -341,7 +352,9 @@ def main() -> None:
     if args.publish_only:
         publish_only(args.pkg_id, args.slug, args.name)
     else:
-        record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
+        result = record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
+        if result.get("no_animations"):
+            sys.exit(NO_ANIMATIONS_EXIT)
 
 
 if __name__ == "__main__":

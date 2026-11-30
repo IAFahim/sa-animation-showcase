@@ -7,6 +7,8 @@ Every GitHub Release corresponds to one Asset Store pack and contains:
 - Full-grid contact sheet preview PNG
 - Per-clip bone transform parity report (Humanoid, Generic, extra bones, and rigid attachments)
 
+A pack marked **No animations** ships a rigged model with no animation clips, so it has nothing to compare and gets no release.
+
 > **Note:** No proprietary Asset Store models, animations, textures, or `.unitypackage` files are stored in this repository or its releases. Only verification videos, contact sheets, and parity metrics are published.
 
 ## Releases (32 Packs)
