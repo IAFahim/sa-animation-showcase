@@ -7,7 +7,7 @@ This folder is the code that records and checks every release. No Asset Store fi
 For one Asset Store pack:
 
 1. `tools/unpack_pack.py` copies the pack's `.unitypackage` into `Assets/ActivePack` of a Unity project. Scripts and dlls are skipped.
-2. `Editor/PackAnalyzer.cs` finds the characters in the pack and gives each one its clips.
+2. `Editor/PackAnalyzer.cs` finds the characters in the pack and gives each one its clips. A character is a model with a skinned mesh, or a model built from rigid pieces that the clips move (a golem made of rocks, a coffin lid). Each clip goes to the character whose rig it was made for. When several characters of one rig share a folder, a clip goes to the one whose nodes it animates. Clips that no character can play are listed in the pack summary.
 3. `Editor/ShowcaseSceneBuilder.cs` builds one scene per character: the left copy plays each clip with Unity's `Animator`, the right copy is an SA rig (`com.sa.unity`, GPU skinning, Entities Graphics).
 4. `Runtime/ShowcaseRecorder.cs` plays every clip on both sides, frame by frame. It compares every bone (rotation in degrees, position in cm) and the two halves of the picture, and writes `raw.mp4`, `frames.jsonl` and `report.json`.
 5. `tools/run_pack.py` stops if any clip is over **1 degree or 1 cm** on any bone in any frame.
