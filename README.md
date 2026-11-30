@@ -51,4 +51,4 @@ A pack marked **No animations** ships a rigged model with no animation clips, so
 | 29 | 290519 | Stylized Demon Boss | Verified | 57 (1 chars) | extra:4 attach:3 · max 0.10° / 0.01 cm | [290519-stylized-demon-boss](https://github.com/IAFahim/sa-animation-showcase/releases/tag/290519-stylized-demon-boss) |
 | 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Pending | - | - | - |
 | 31 | 318325 | Stylized Magic Construct | Verified | 37 (1 chars) | extra:24 attach:4 · max 0.09° / 0.00 cm | [318325-stylized-magic-construct](https://github.com/IAFahim/sa-animation-showcase/releases/tag/318325-stylized-magic-construct) |
-| 32 | 336692 | Wooden Golem | Pending | - | - | - |
+| 32 | 336692 | Wooden Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.13° / 0.12 cm | [336692-wooden-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336692-wooden-golem) |
