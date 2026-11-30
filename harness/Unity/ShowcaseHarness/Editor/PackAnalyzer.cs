@@ -86,7 +86,9 @@ namespace ShowcaseHarness.Editor
 
             // Candidates keep plain data only. Holding the GameObjects would pin every model's
             // meshes and textures; the chosen characters are reloaded by path at the end.
-            var candidates = new List<(string path, string name, string smrNames, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
+            // A character is identified by the skinned mesh assets it renders, so the same model saved as
+            // several prefabs (one per render pipeline) or shipped as its source FBX is recorded once.
+            var candidates = new List<(string path, string name, string meshKey, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
             void AddCandidate(string path, bool isPrefab)
             {
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -97,8 +99,8 @@ namespace ShowcaseHarness.Editor
                     var anim = go.GetComponentInChildren<Animator>(true);
                     bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
                     bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) && IsAnimationFolder(path, rootDir);
-                    var smrNames = string.Join(",", smrs.Select(s => s.sharedMesh != null ? s.sharedMesh.name : s.name).OrderBy(x => x));
-                    candidates.Add((path, go.name, smrNames, smrs.Length, isPrefab, isHuman, isAnimModel));
+                    var meshKey = string.Join(",", smrs.Select(s => MeshKey(s, path)).OrderBy(x => x, StringComparer.Ordinal));
+                    candidates.Add((path, go.name, meshKey, smrs.Length, isPrefab, isHuman, isAnimModel));
                 }
                 ReleaseLoadedAssets();
             }
@@ -117,12 +119,12 @@ namespace ShowcaseHarness.Editor
             if (filteredCandidates.Count > 0)
             {
                 var seenSig = new HashSet<string>();
-                var prefabsFirst = filteredCandidates.OrderByDescending(c => c.isPrefab).ThenByDescending(c => c.meshCount).ThenBy(c => c.path, StringComparer.Ordinal).ToList();
+                var prefabsFirst = filteredCandidates.OrderByDescending(c => c.isPrefab).ThenBy(c => PipelineRank(c.path)).ThenByDescending(c => c.meshCount).ThenBy(c => c.path, StringComparer.Ordinal).ToList();
                 var chosen = new List<(string path, string name, bool isHuman, string entityRootDir, HashSet<string> tokens, bool isAlt)>();
                 foreach (var item in prefabsFirst)
                 {
                     var entityRootDir = GetEntityRootDir(item.path, rootDir);
-                    var sig = (item.isHuman ? "H:" : "G:") + entityRootDir.ToLowerInvariant() + "|" + item.smrNames;
+                    var sig = (item.isHuman ? "H:" : "G:") + item.meshKey;
                     if (seenSig.Add(sig))
                     {
                         var tokens = ExtractTokens(item.path, entityRootDir, rootDir);
@@ -612,6 +614,25 @@ namespace ShowcaseHarness.Editor
                 tris.Add(v0); tris.Add(v0 + 1); tris.Add(v0 + 2);
                 tris.Add(v0); tris.Add(v0 + 2); tris.Add(v0 + 3);
             }
+        }
+
+        private static string MeshKey(SkinnedMeshRenderer smr, string ownerPath)
+        {
+            if (smr.sharedMesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(smr.sharedMesh, out string guid, out long localId))
+                return guid + ":" + localId;
+            return (smr.sharedMesh != null ? smr.sharedMesh.name : smr.name) + "@" + ownerPath;
+        }
+
+        private static readonly HashSet<string> UrpFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "urp", "universal", "universalrp", "lwrp" };
+        private static readonly HashSet<string> OtherPipelineFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "hdrp", "highdefinition", "built-in", "builtin", "built_in", "birp", "standard" };
+
+        // This project renders with URP, so a pack's URP prefab carries the pack's intended materials.
+        private static int PipelineRank(string assetPath)
+        {
+            var segments = Path.GetDirectoryName(assetPath)?.Replace('\\', '/').Split('/') ?? Array.Empty<string>();
+            if (segments.Any(UrpFolders.Contains)) return 0;
+            if (segments.Any(OtherPipelineFolders.Contains)) return 2;
+            return 1;
         }
 
         private static readonly HashSet<string> CategoryFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
