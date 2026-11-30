@@ -318,8 +318,9 @@ namespace ShowcaseHarness
                             float posCm = math.distance(leftPos, rightPos) * 100f;
                             quaternion leftRot = OrthonormalRotation(leftModel);
                             quaternion rightRot = OrthonormalRotation(rightModel);
-                            float dot = math.clamp(math.abs(math.dot(leftRot.value, rightRot.value)), 0f, 1f);
-                            float rotDeg = math.degrees(2f * math.acos(dot));
+                            // acos of a dot near 1 bottoms out near 0.09 degrees in float; atan2 of the relative rotation resolves smaller errors.
+                            float4 relative = math.mul(math.conjugate(leftRot), rightRot).value;
+                            float rotDeg = math.degrees(2f * math.atan2(math.length(relative.xyz), math.abs(relative.w)));
                             float3 leftC2 = math.normalizesafe(leftModel.c2.xyz, new float3(0f, 0f, 1f));
                             float3 rightC2 = math.normalizesafe(rightModel.c2.xyz, new float3(0f, 0f, 1f));
                             float c2Dot = math.clamp(math.dot(leftC2, rightC2), -1f, 1f);
