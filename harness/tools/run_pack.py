@@ -10,6 +10,7 @@ import sys
 import time
 
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
+REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
 TOOLS_DIR = PROJECT / "Tools"
 README_PATH = pathlib.Path(__file__).resolve().parents[2] / "README.md"
 NIX_HOST = os.environ["SA_PACK_HOST"]
@@ -113,7 +114,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
     if not skip_unpack:
         unpack_pack(pkg_id, slug)
 
-    rec_root = pathlib.Path(f"/tmp/sa-rec/{pkg_id}")
+    rec_root = REC_DIR / pkg_id
     if rec_root.exists() and not resume:
         shutil.rmtree(rec_root)
     pub_dir = rec_root / "pub"
@@ -302,7 +303,7 @@ def update_readme(pkg_id: str, slug: str, pub_result: dict) -> None:
 
 
 def publish_only(pkg_id: str, slug: str, name: str) -> dict:
-    rec_root = pathlib.Path(f"/tmp/sa-rec/{pkg_id}")
+    rec_root = REC_DIR / pkg_id
     pub_dir = rec_root / "pub"
     res = run([
         sys.executable, str(TOOLS_DIR / "publish_pack.py"),

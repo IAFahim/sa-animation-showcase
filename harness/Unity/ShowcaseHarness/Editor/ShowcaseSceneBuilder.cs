@@ -20,6 +20,15 @@ namespace ShowcaseHarness.Editor
         public const string SubScenePath = GeneratedDir + "/ShowcaseSub.unity";
         public const string PackPlanPath = "Temp/sa/showcase-pack-plan.json";
 
+        // Each subscene bake worker keeps the character and its clips resident (about 4 GB on
+        // Frank Slash), and Unity starts three by default. One is all a single-character
+        // subscene needs. Unity ignores a count of 0, so 1 is the floor.
+        static void LimitSubSceneBakeWorkers()
+        {
+            AssetDatabase.DesiredWorkerCount = 1;
+            AssetDatabase.ForceToDesiredWorkerCount();
+        }
+
         public static string BuildForCharacter(
             string packId,
             string slug,
@@ -32,6 +41,7 @@ namespace ShowcaseHarness.Editor
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
             EditorSettings.enterPlayModeOptionsEnabled = false;
+            LimitSubSceneBakeWorkers();
 
             Directory.CreateDirectory(GeneratedDir);
             var charGroup = PlannedCharacter(packId, charIndex, out var characterCount, out var upgradedMaterials);
@@ -222,6 +232,7 @@ namespace ShowcaseHarness.Editor
 
         public static string InspectActivePack(string packId, string slug, string packName)
         {
+            LimitSubSceneBakeWorkers();
             var analysis = PackAnalyzer.AnalyzeActivePack(packId, slug, packName);
             var list = new List<CharacterInfo>();
             var planned = new List<PlannedCharacterEntry>();

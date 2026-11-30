@@ -31,3 +31,7 @@ python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --na
 ```
 
 `Unity/manifest.json` points at local checkouts of `com.sa.unity` and `sa-motion`. Change the `file:` paths to your own.
+
+Recordings go to `~/.cache/sa-rec/<pkg-id>`; set `SA_REC_DIR` to put them somewhere else. Keep them off a RAM-backed `/tmp`, since one pack takes about 2 GB. If a run stops partway, add `--resume` to the `--record-only` command, and parts that already finished are kept.
+
+Memory: a large pack (Frank Slash has 1,042 FBX files) peaks at about 10 GB in the Editor during the pack scan. The harness caps subscene bake workers at one, since each holds about 4 GB. Plan for 16 GB free.

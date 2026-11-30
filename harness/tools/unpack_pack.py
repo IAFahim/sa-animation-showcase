@@ -7,6 +7,7 @@ import shutil
 import tarfile
 
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
+REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
 ACTIVE_PACK = PROJECT / "Assets" / "ActivePack"
 SA_MATERIALS = PROJECT / "Assets" / "SA" / "Materials"
 GENERATED = PROJECT / "Assets" / "ShowcaseHarness" / "Generated"
@@ -31,7 +32,7 @@ def clean_workspace() -> None:
         PROJECT / "Assets" / "SA" / "Materials.meta",
         GENERATED,
         PROJECT / "Assets" / "ShowcaseHarness" / "Generated.meta",
-        pathlib.Path("/tmp/sa-rec"),
+        REC_DIR,
     ]:
         safe_remove(p)
     ACTIVE_PACK.mkdir(parents=True, exist_ok=True)
@@ -106,7 +107,7 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
             meta_dest.parent.mkdir(parents=True, exist_ok=True)
             meta_dest.write_bytes(meta_bytes)
 
-    rec_dir = pathlib.Path("/tmp/sa-rec")
+    rec_dir = REC_DIR
     rec_dir.mkdir(parents=True, exist_ok=True)
     summary = {
         "pkg_id": str(meta_info.get("id", pkg_dir.name.split("_")[0])),
