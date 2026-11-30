@@ -286,13 +286,13 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
 
     remote_dir = f"{NIX_RELEASES}/{pkg_id}-{slug}"
     run(["ssh", "-o", "BatchMode=yes", NIX_HOST, f"mkdir -p '{remote_dir}'"])
-    backup_files = sorted(
-        list(pub_dir.glob("*.mp4"))
-        + list(pub_dir.glob("*.png"))
-        + list(pub_dir.glob("*.json"))
-        + list(pub_dir.glob("*.md"))
-    )
-    run(["rsync", "-av", *[str(p) for p in backup_files], f"{NIX_HOST}:{remote_dir}/"])
+    # The backup mirrors this publish: files left from an earlier run of the pack are removed.
+    run([
+        "rsync", "-av", "--delete",
+        *[f"--include={pattern}" for pattern in ("*.mp4", "*.png", "*.json", "*.md")],
+        "--exclude=*",
+        f"{pub_dir}/", f"{NIX_HOST}:{remote_dir}/",
+    ])
 
     gh_notes_path = release_notes_path
     extra_assets = []
@@ -341,6 +341,14 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
             "--title", title,
             "--notes-file", str(gh_notes_path),
         ])
+        # A re-published pack replaces its release: assets this run did not produce are stale.
+        uploaded = {pathlib.Path(p).name for p in upload_assets}
+        listed = subprocess.run(
+            ["gh", "release", "view", tag, "--repo", GH_REPO, "--json", "assets", "-q", ".assets[].name"],
+            text=True, capture_output=True, check=True,
+        ).stdout.splitlines()
+        for stale in sorted(set(listed) - uploaded):
+            run(["gh", "release", "delete-asset", tag, stale, "--repo", GH_REPO, "--yes"])
 
     return {
         "release_tag": tag,
