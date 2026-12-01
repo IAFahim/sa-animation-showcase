@@ -36,7 +36,8 @@ namespace ShowcaseHarness.Editor
             int charIndex,
             int clipStart = 0,
             int clipEnd = -1,
-            string outputDir = "/tmp/sa-rec")
+            string outputDir = "/tmp/sa-rec",
+            bool transitions = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -122,7 +123,9 @@ namespace ShowcaseHarness.Editor
             var rig = CharacterSetup.Configure(rightInstance);
             rig.Engine = Engine.Gpu;
             rig.SampleRate = 0f;
-            rig.InPlace = false;
+            // A transition run plays clips over time the way gameplay does: in place, with inertialized switches.
+            rig.InPlace = transitions;
+            rig.Inertialize = transitions;
             rig.DiscoverClips = false;
             rig.Clips = new List<AnimationClip>(charGroup.Clips);
             rig.ClipOptions.Clear();
@@ -212,6 +215,8 @@ namespace ShowcaseHarness.Editor
             rec.CameraLookOffset = camLook;
             rec.LeftOrigin = leftOrigin;
             rec.RightOrigin = rightOrigin;
+            rec.Transitions = transitions;
+            rec.LeftController = transitions ? TransitionController(charGroup.Clips) : null;
 
             EditorSceneManager.SaveScene(main, MainScenePath);
             AssetDatabase.SaveAssets();
@@ -228,6 +233,19 @@ namespace ShowcaseHarness.Editor
                 is_fallback = charGroup.IsFallback,
                 errors = errors.ToArray(),
             });
+        }
+
+        // One state per clip, named by index, so the recorder can cross-fade with Unity's own Animator.
+        static RuntimeAnimatorController TransitionController(IReadOnlyList<AnimationClip> clips)
+        {
+            var path = GeneratedDir + "/TransitionController.controller";
+            AssetDatabase.DeleteAsset(path);
+            var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(path);
+            var machine = controller.layers[0].stateMachine;
+            for (var i = 0; i < clips.Count; i++)
+                machine.AddState("c" + i).motion = clips[i];
+            AssetDatabase.SaveAssets();
+            return controller;
         }
 
         public static string InspectActivePack(string packId, string slug, string packName)

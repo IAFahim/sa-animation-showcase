@@ -17,7 +17,7 @@ using Debug = UnityEngine.Debug;
 
 namespace ShowcaseHarness
 {
-    public class ShowcaseRecorder : MonoBehaviour
+    public partial class ShowcaseRecorder : MonoBehaviour
     {
         static System.Reflection.PropertyInfo PoseBufferProperty => typeof(SkinningSystem).GetProperty("PoseBuffer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         static System.Reflection.MethodInfo PoseBaseMethod => typeof(SkinningSystem).GetMethod("PoseBase", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
@@ -135,7 +135,7 @@ namespace ShowcaseHarness
                     smr.updateWhenOffscreen = true;
             }
 
-            if (LeftAnimator != null)
+            if (LeftAnimator != null && !Transitions)
             {
                 LeftAnimator.runtimeAnimatorController = null;
                 LeftAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -216,6 +216,17 @@ namespace ShowcaseHarness
             ffmpeg = Process.Start(psi);
             ffmpeg.BeginErrorReadLine();
             ffmpegInput = ffmpeg.StandardInput.BaseStream;
+
+            if (Transitions)
+            {
+                yield return RecordTransitions(em, skinning, rigEntity);
+                framesWriter.Close();
+                ffmpegInput.Close();
+                ffmpeg.WaitForExit();
+                File.WriteAllText(Path.Combine(OutputDir, "done.flag"), "OK\n");
+                StopPlayMode();
+                yield break;
+            }
 
             var report = new PackReport
             {
@@ -342,27 +353,7 @@ namespace ShowcaseHarness
 
                     PositionCamerasForCurrentPose(rightFocusOffset);
 
-                    LeftCamera.Render();
-                    RightCamera.Render();
-
-                    RenderTexture.active = leftRt;
-                    leftTex.ReadPixels(new Rect(0, 0, halfW, Height), 0, 0, false);
-                    leftTex.Apply(false, false);
-                    RenderTexture.active = rightRt;
-                    rightTex.ReadPixels(new Rect(0, 0, halfW, Height), 0, 0, false);
-                    rightTex.Apply(false, false);
-                    RenderTexture.active = null;
-
-                    var rawL = leftTex.GetRawTextureData<byte>();
-                    var rawR = rightTex.GetRawTextureData<byte>();
-                    int halfRow = halfW * 4;
-                    int fullRow = Width * 4;
-                    for (int y = 0; y < Height; y++)
-                    {
-                        NativeArray<byte>.Copy(rawL, y * halfRow, rgbaScratch, y * fullRow, halfRow);
-                        NativeArray<byte>.Copy(rawR, y * halfRow, rgbaScratch, y * fullRow + halfRow, halfRow);
-                    }
-                    ffmpegInput.Write(rgbaScratch, 0, rgbaScratch.Length);
+                    WriteFrame();
 
                     float mad = ComputeHalfFrameMad(rgbaScratch, Width, Height);
                     if (f == clipFrames / 2)
@@ -413,6 +404,33 @@ namespace ShowcaseHarness
             File.WriteAllText(Path.Combine(OutputDir, "done.flag"), "OK\n");
 
             StopPlayMode();
+        }
+
+        // Renders both cameras side by side into rgbaScratch and sends the frame to ffmpeg.
+        void WriteFrame()
+        {
+            int halfW = Width / 2;
+            LeftCamera.Render();
+            RightCamera.Render();
+
+            RenderTexture.active = leftRt;
+            leftTex.ReadPixels(new Rect(0, 0, halfW, Height), 0, 0, false);
+            leftTex.Apply(false, false);
+            RenderTexture.active = rightRt;
+            rightTex.ReadPixels(new Rect(0, 0, halfW, Height), 0, 0, false);
+            rightTex.Apply(false, false);
+            RenderTexture.active = null;
+
+            var rawL = leftTex.GetRawTextureData<byte>();
+            var rawR = rightTex.GetRawTextureData<byte>();
+            int halfRow = halfW * 4;
+            int fullRow = Width * 4;
+            for (int y = 0; y < Height; y++)
+            {
+                NativeArray<byte>.Copy(rawL, y * halfRow, rgbaScratch, y * fullRow, halfRow);
+                NativeArray<byte>.Copy(rawR, y * halfRow, rgbaScratch, y * fullRow + halfRow, halfRow);
+            }
+            ffmpegInput.Write(rgbaScratch, 0, rgbaScratch.Length);
         }
 
         void RestoreLeftRestPose()

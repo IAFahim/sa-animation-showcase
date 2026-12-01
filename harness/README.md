@@ -35,3 +35,22 @@ python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --na
 Recordings go to `~/.cache/sa-rec/<pkg-id>`; set `SA_REC_DIR` to put them somewhere else. The downloaded `.unitypackage` is staged in `~/.cache/sa-pack-stage/<pkg-id>` (`SA_STAGE_DIR`). Keep both off a RAM-backed `/tmp`: one pack's recordings take about 2 GB, and a staged package can be over 3 GB. If a run stops partway, add `--resume` to the `--record-only` command. A finished part is kept when its character and clip list still match the new plan, even if it now has a different number; any other part is recorded again.
 
 Memory: a large pack (Frank Slash has 1,042 FBX files) peaks at about 10 GB in the Editor during the pack scan. The harness caps subscene bake workers at one, since each holds about 4 GB. Plan for 16 GB free.
+
+## Clip switches
+
+The parity run plays every clip on its own. To see how switching from one clip to another looks, run:
+
+```sh
+python3 tools/run_pack.py --pkg-id 335992 --slug stone-golem --name "Stone Golem" --transitions
+```
+
+Each character plays up to eight of its clips in a row, spread over its list, with clips that end lying down played last. One clip is cut short so that the next switch interrupts a blend that is still running. The left side cross-fades with Unity's `Animator` (0.3 s). The right side switches with SA's inertialization on the GPU (0.3 s), in place. The run writes `raw.mp4`, `frames.jsonl` and `transitions.json` to `~/.cache/sa-rec/<pkg-id>/transitions/<character>/`.
+
+For every switch the run prints the largest frame-to-frame bone movement and acceleration (bone positions relative to the hips, so walking does not count) for four poses:
+
+- **cut**: the new clip with no smoothing, which is what a hard cut draws.
+- **unity**: Unity's cross-fade.
+- **sa**: SA as drawn.
+- **own**: the clips' own motion a few frames either side of the switch.
+
+A switch looks natural when `sa` stays near `own` and far below `cut`. `settled offset` is how far SA ends up from the new clip once every blend has finished, and should be about zero.

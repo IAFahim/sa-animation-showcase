@@ -145,6 +145,90 @@ def unpack_pack(pkg_id: str, slug: str) -> None:
             shutil.rmtree(stage_dir)
 
 
+def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
+    """Import the active pack and return its characters and clip counts; the plan lands in Temp/sa."""
+    wait_for_edit_mode()
+    inspect_code = (
+        "UnityEditor.AssetDatabase.Refresh(UnityEditor.ImportAssetOptions.ForceSynchronousImport); "
+        f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.InspectActivePack({json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)});"
+    )
+    pack_info = json.loads(unity_eval(inspect_code, timeout=600, retries=10, sleep_sec=2.0).splitlines()[-1].strip())
+    if isinstance(pack_info, str):
+        pack_info = json.loads(pack_info)
+    if not pack_info.get("characters"):
+        raise RuntimeError(f"InspectActivePack returned 0 characters for {pkg_id} ({slug}): {pack_info}")
+    return pack_info
+
+
+def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
+                part_dir: pathlib.Path, transitions: bool = False) -> None:
+    """Build one character's scene, play it, and wait for the recorder to finish in part_dir."""
+    if part_dir.exists():
+        shutil.rmtree(part_dir)
+    part_dir.mkdir(parents=True)
+    wait_for_edit_mode()
+
+    build_code = (
+        f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
+        f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
+        f"{json.dumps(str(part_dir))}, {str(transitions).lower()});"
+    )
+    build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
+    print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
+    build_info = json.loads(build_out.splitlines()[-1].strip())
+    if isinstance(build_info, str):
+        build_info = json.loads(build_info)
+    if build_info.get("errors"):
+        raise RuntimeError(f"BuildForCharacter errors in {part_dir.name}: {build_info['errors']}")
+
+    unity_cli(["editor.playmode", "start"], check=True, timeout=60)
+
+    done_flag = part_dir / "done.flag"
+    error_txt = part_dir / "error.txt"
+    deadline = time.time() + 600.0
+    while time.time() < deadline:
+        if error_txt.exists():
+            raise RuntimeError(f"Recording error in {part_dir.name}: {error_txt.read_text(encoding='utf-8')}")
+        if done_flag.exists():
+            break
+        if not unity_is_alive():
+            raise RuntimeError(f"Unity process died during recording of {part_dir.name}")
+        time.sleep(0.5)
+    else:
+        raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
+
+    wait_for_edit_mode(timeout_sec=120.0)
+
+
+def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> None:
+    """Play each character through a schedule of clip switches: Unity cross-fades, SA inertializes.
+
+    Every switch is printed with the largest frame-to-frame bone jump of a hard cut, Unity and SA
+    beside the largest jump the clips make on their own nearby, so an unnatural switch stands out.
+    """
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    if not skip_unpack:
+        unpack_pack(pkg_id, slug)
+    out_root = REC_DIR / pkg_id / "transitions"
+    if out_root.exists():
+        shutil.rmtree(out_root)
+    for ch in inspect_pack(pkg_id, slug, name)["characters"]:
+        ci, clip_count = int(ch["index"]), int(ch["clip_count"])
+        if clip_count < 2:
+            continue
+        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
+        record_part(pkg_id, slug, name, ci, 0, clip_count - 1, part_dir, transitions=True)
+        data = json.loads((part_dir / "transitions.json").read_text(encoding="utf-8"))
+        print(f"[transitions] {part_dir.name}: {len(data['switches'])} switches, "
+              f"settled offset {data['settled_offset_cm']:.4f} cm", flush=True)
+        for s in data["switches"]:
+            print(f"[transitions]   {s['from']} -> {s['to']}{' (interrupts)' if s['interrupts_blend'] else ''}: "
+                  f"jump cut {s['cut_jump_cm']:.2f} unity {s['unity_peak_cm']:.2f} sa {s['sa_peak_cm']:.2f} "
+                  f"own {s['normal_peak_cm']:.2f} cm | accel cut {s['cut_accel_cm']:.2f} unity {s['unity_peak_accel_cm']:.2f} "
+                  f"sa {s['sa_peak_accel_cm']:.2f} own {s['normal_peak_accel_cm']:.2f} cm", flush=True)
+
+
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
     if not unity_is_alive():
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
@@ -158,23 +242,8 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
     pub_dir = rec_root / "pub"
     pub_dir.mkdir(parents=True, exist_ok=True)
 
-    wait_for_edit_mode()
-
-    safe_pkg = json.dumps(pkg_id)
-    safe_slug = json.dumps(slug)
-    safe_name_json = json.dumps(name)
-    inspect_code = (
-        "UnityEditor.AssetDatabase.Refresh(UnityEditor.ImportAssetOptions.ForceSynchronousImport); "
-        f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.InspectActivePack({safe_pkg}, {safe_slug}, {safe_name_json});"
-    )
-    inspect_raw = unity_eval(inspect_code, timeout=600, retries=10, sleep_sec=2.0)
-    json_line = inspect_raw.splitlines()[-1].strip()
-    pack_info = json.loads(json_line)
-    if isinstance(pack_info, str):
-        pack_info = json.loads(pack_info)
-    characters = pack_info.get("characters", [])
-    if not characters:
-        raise RuntimeError(f"InspectActivePack returned 0 characters for {pkg_id} ({slug}): {pack_info}")
+    pack_info = inspect_pack(pkg_id, slug, name)
+    characters = pack_info["characters"]
 
     print(
         f"[run_pack] {pkg_id} ({slug}): {len(characters)} characters, "
@@ -224,41 +293,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
             if resume and recorded_clips(part_dir) == planned_names[ci][start_clip:end_clip + 1]:
                 print(f"[run_pack] Reusing {part_label}, recorded by an earlier run", flush=True)
             else:
-                if part_dir.exists():
-                    shutil.rmtree(part_dir)
-                part_dir.mkdir(parents=True)
-
-                wait_for_edit_mode()
-
-                build_code = (
-                    f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
-                    f"{safe_pkg}, {safe_slug}, {safe_name_json}, {ci}, {start_clip}, {end_clip}, {json.dumps(str(part_dir))});"
-                )
-                build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
-                print(f"[run_pack] Built {part_label} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
-                build_info = json.loads(build_out.splitlines()[-1].strip())
-                if isinstance(build_info, str):
-                    build_info = json.loads(build_info)
-                if build_info.get("errors"):
-                    raise RuntimeError(f"BuildForCharacter errors in {part_label}: {build_info['errors']}")
-
-                unity_cli(["editor.playmode", "start"], check=True, timeout=60)
-
-                done_flag = part_dir / "done.flag"
-                error_txt = part_dir / "error.txt"
-                deadline = time.time() + 600.0
-                while time.time() < deadline:
-                    if error_txt.exists():
-                        raise RuntimeError(f"Recording error in {part_label}: {error_txt.read_text(encoding='utf-8')}")
-                    if done_flag.exists():
-                        break
-                    if not unity_is_alive():
-                        raise RuntimeError(f"Unity process died during recording of {part_label}")
-                    time.sleep(0.5)
-                else:
-                    raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
-
-                wait_for_edit_mode(timeout_sec=120.0)
+                record_part(pkg_id, slug, name, ci, start_clip, end_clip, part_dir)
 
             if not report_path.exists():
                 raise RuntimeError(f"Missing report.json in {part_dir}")
@@ -403,6 +438,8 @@ def main() -> None:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--record-only", action="store_true")
     mode.add_argument("--publish-only", action="store_true")
+    mode.add_argument("--transitions", action="store_true",
+                      help="record clip switches (Unity cross-fade beside SA inertialization) instead of parity")
     ap.add_argument("--skip-unpack", action="store_true")
     ap.add_argument("--max-clips", type=int, default=80)
     ap.add_argument("--resume", action="store_true",
@@ -411,6 +448,8 @@ def main() -> None:
 
     if args.publish_only:
         publish_only(args.pkg_id, args.slug, args.name)
+    elif args.transitions:
+        record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack)
     else:
         result = record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
         if result.get("no_animations"):
