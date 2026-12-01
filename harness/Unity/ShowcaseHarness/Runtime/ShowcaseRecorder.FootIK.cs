@@ -8,7 +8,9 @@ namespace ShowcaseHarness
     public partial class ShowcaseRecorder
     {
         // Unity's side of a clip that an Animator state plays with Foot IK ticked: the legs come from a
-        // clip playable solved with foot IK, the rest of the body from the plain sample.
+        // clip playable solved with foot IK, the rest of the body from the plain sample. The solve runs
+        // with the character at the world origin, where SA bakes it: Unity's foot IK twists the shin by
+        // up to a degree or so depending on where the character stands, and the pose it reads back is local.
         sealed class FootGoals : IDisposable
         {
             static readonly HumanBodyBones[] Legs =
@@ -18,14 +20,16 @@ namespace ShowcaseHarness
             };
 
             readonly Animator animator;
+            readonly Transform root;
             PlayableGraph graph;
             readonly AnimationClipPlayable playable;
             readonly Transform[] bones;
             readonly Vector3[] positions;
             readonly Quaternion[] rotations;
 
-            FootGoals(Animator animator, AnimationClip clip, Transform[] bones)
+            FootGoals(Transform root, Animator animator, AnimationClip clip, Transform[] bones)
             {
+                this.root = root;
                 this.animator = animator;
                 this.bones = bones;
                 positions = new Vector3[bones.Length];
@@ -39,7 +43,7 @@ namespace ShowcaseHarness
                 output.SetSourcePlayable(playable);
             }
 
-            public static FootGoals Create(Animator animator, AnimationClip clip)
+            public static FootGoals Create(Transform root, Animator animator, AnimationClip clip)
             {
                 if (animator == null || animator.avatar == null || !animator.avatar.isHuman || clip == null || !clip.isHumanMotion || clip.legacy)
                     return null;
@@ -52,11 +56,13 @@ namespace ShowcaseHarness
                         bones[count++] = bone;
                 }
                 Array.Resize(ref bones, count);
-                return count > 0 ? new FootGoals(animator, clip, bones) : null;
+                return count > 0 ? new FootGoals(root, animator, clip, bones) : null;
             }
 
             public void Evaluate(float time)
             {
+                root.GetPositionAndRotation(out var position, out var rotation);
+                root.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
                 playable.SetTime(time);
                 graph.Evaluate(0f);
                 for (var i = 0; i < bones.Length; i++)
@@ -64,6 +70,7 @@ namespace ShowcaseHarness
                     positions[i] = bones[i].localPosition;
                     rotations[i] = bones[i].localRotation;
                 }
+                root.SetPositionAndRotation(position, rotation);
             }
 
             public void Apply()

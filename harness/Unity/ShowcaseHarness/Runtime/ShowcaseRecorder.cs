@@ -268,7 +268,7 @@ namespace ShowcaseHarness
                 float duration = Mathf.Max(0.1f, clip.length);
                 int loops = duration < 1.0f ? 2 : 1;
                 int clipFrames = Mathf.Clamp(Mathf.RoundToInt(duration * loops * Fps), 6, 1200);
-                var footGoals = c < ClipFootIK.Length && ClipFootIK[c] ? FootGoals.Create(LeftAnimator, clip) : null;
+                var footGoals = c < ClipFootIK.Length && ClipFootIK[c] ? FootGoals.Create(LeftRoot.transform, LeftAnimator, clip) : null;
 
                 float maxRot = 0f;
                 float maxPos = 0f;
