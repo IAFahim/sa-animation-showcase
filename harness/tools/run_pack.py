@@ -27,11 +27,18 @@ def run(cmd, check=True, cwd=None):
     return res
 
 
-def unity_cli(args: list[str], check=True, timeout=60):
-    res = subprocess.run(
-        ["unity", "command", "--timeout", str(int(timeout)), "--result-only", *args],
-        text=True, capture_output=True, cwd=PROJECT, timeout=timeout + 30,
-    )
+def unity_cli(args: list[str], check=True, timeout=60, reload_wait_sec=300.0):
+    # A domain reload (after an import or recompile) leaves the editor's command server down for a while;
+    # the CLI reports that as PIPELINE_UNREACHABLE, so wait it out instead of failing the pack.
+    deadline = time.time() + reload_wait_sec
+    while True:
+        res = subprocess.run(
+            ["unity", "command", "--timeout", str(int(timeout)), "--result-only", *args],
+            text=True, capture_output=True, cwd=PROJECT, timeout=timeout + 30,
+        )
+        if res.returncode == 0 or "PIPELINE_UNREACHABLE" not in res.stdout or time.time() > deadline:
+            break
+        time.sleep(3.0)
     if check and res.returncode != 0:
         raise RuntimeError(
             f"unity command failed ({res.returncode}): {' '.join(args)}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"

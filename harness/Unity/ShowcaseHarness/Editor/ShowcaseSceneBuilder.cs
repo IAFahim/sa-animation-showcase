@@ -114,6 +114,11 @@ namespace ShowcaseHarness.Editor
             rightInstance.transform.rotation = Quaternion.identity;
             SceneManager.MoveGameObjectToScene(rightInstance, sub);
 
+            // A missing script is a null component, and Entities dereferences every component of a companion GameObject
+            // (lights, particles) when it writes the subscene, so a pack shipped without its VFX scripts fails to bake.
+            foreach (var t in rightInstance.GetComponentsInChildren<Transform>(true))
+                GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject);
+
             foreach (var r in rightInstance.GetComponentsInChildren<Renderer>(true))
                 SanitizeAndUpgradeMaterials(r);
 

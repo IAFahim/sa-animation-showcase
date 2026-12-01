@@ -1,6 +1,6 @@
 # SA Animation Showcase
 
-Side-by-side verification videos comparing **Unity Built-in (`Animator` / `PlayableGraph`)** vs **SA ECS (`com.sa.unity` GPU Skinning & Entities Graphics)** across **32 Unity Asset Store animation and character packs**.
+Side-by-side verification videos comparing **Unity Built-in (`Animator` / `PlayableGraph`)** vs **SA ECS (`com.sa.unity` GPU Skinning & Entities Graphics)** across **32 Unity Asset Store animation and character packs and 5 vex-studio UPM packages**.
 
 Every GitHub Release corresponds to one Asset Store pack and contains:
 - Synchronized side-by-side H.264 MP4 video(s) playing every animation clip in the pack
@@ -13,7 +13,7 @@ When several characters share one rig and the pack's clips all go to one of them
 
 > **Note:** No proprietary Asset Store models, animations, textures, or `.unitypackage` files are stored in this repository or its releases. Only verification videos, contact sheets, and parity metrics are published.
 
-## Releases (32 Packs)
+## Releases (37 Packs)
 
 ### 3D Animations (18 Packs)
 | # | Pack ID | Pack Name | Status | Clips | Rig / Extra Bones | Release |
@@ -54,3 +54,14 @@ When several characters share one rig and the pack's clips all go to one of them
 | 30 | 223142 | Stylized Fantasy Enemy NPC Bundle #2 | Verified | 190 (16 chars) | extra:19 attach:7 · max 0.01° / 0.01 cm | [223142-stylized-fantasy-enemy-npc-bundle-2](https://github.com/IAFahim/sa-animation-showcase/releases/tag/223142-stylized-fantasy-enemy-npc-bundle-2) |
 | 31 | 318325 | Stylized Magic Construct | Verified | 37 (1 chars) | extra:24 attach:4 · max 0.09° / 0.00 cm | [318325-stylized-magic-construct](https://github.com/IAFahim/sa-animation-showcase/releases/tag/318325-stylized-magic-construct) |
 | 32 | 336692 | Wooden Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.00° / 0.00 cm | [336692-wooden-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336692-wooden-golem) |
+
+### vex-studio UPM Packages (5 Packs)
+Packed from the `vex-studio/*-unity-package` repositories at the commits the game's manifest pins (`harness/tools/upm_pack.py`).
+
+| # | Pack ID | Pack Name | Status | Clips | Rig / Extra Bones | Release |
+|---:|---:|---|---|---|---|---|
+| 33 | vex-bonecrusher | BoneCrusher | Verified | 27 (4 chars) | extra:37 attach:4 · max 0.00° / 0.00 cm | [vex-bonecrusher-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-bonecrusher-unity-package) |
+| 34 | vex-firemage | FireMage | Verified | 6 (1 chars) | extra:6 attach:1 · max 0.00° / 0.00 cm | [vex-firemage-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-firemage-unity-package) |
+| 35 | vex-gabriel-aguiar-productions | Gabriel Aguiar Productions | Pending | - | - | - |
+| 36 | vex-lutha | Lutha | Verified | 10 (1 chars) | extra:1 attach:2 · max 0.00° / 0.00 cm | [vex-lutha-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-lutha-unity-package) |
+| 37 | vex-neophyte | Neophyte | Verified | 3 (1 chars) | extra:3 attach:3 · max 0.00° / 0.00 cm | [vex-neophyte-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-neophyte-unity-package) |
