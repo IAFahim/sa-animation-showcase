@@ -237,9 +237,9 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
             overall_max_pos = max(overall_max_pos, pos)
             mad_sum += mad
 
-        cname = report.get("character_name", "")
-        if cname and cname not in characters_seen:
-            characters_seen.append(cname)
+        character = report.get("character_index", report.get("character_name") or None)
+        if character is not None and character not in characters_seen:
+            characters_seen.append(character)
         max_extra = max(max_extra, int(report.get("max_extra_bones") or 0))
         max_rigid = max(max_rigid, int(report.get("rigid_attachment_count") or 0))
 
