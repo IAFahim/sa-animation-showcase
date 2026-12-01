@@ -43,6 +43,7 @@ namespace ShowcaseHarness
         public Camera RightCamera;
         public AnimationClip[] Clips = Array.Empty<AnimationClip>();
         public string[] ClipDisplayNames = Array.Empty<string>();
+        public bool[] ClipFootIK = Array.Empty<bool>();
         public string[] BonePaths = Array.Empty<string>();
         public string OutputDir = "/tmp/sa-rec";
         public int ClipStartIndex = 0;
@@ -76,6 +77,7 @@ namespace ShowcaseHarness
         {
             public string character;
             public string clip;
+            public bool foot_ik;
             public float duration_sec;
             public int frame_count;
             public int extra_bone_count;
@@ -266,6 +268,7 @@ namespace ShowcaseHarness
                 float duration = Mathf.Max(0.1f, clip.length);
                 int loops = duration < 1.0f ? 2 : 1;
                 int clipFrames = Mathf.Clamp(Mathf.RoundToInt(duration * loops * Fps), 6, 1200);
+                var footGoals = c < ClipFootIK.Length && ClipFootIK[c] ? FootGoals.Create(LeftAnimator, clip) : null;
 
                 float maxRot = 0f;
                 float maxPos = 0f;
@@ -288,8 +291,10 @@ namespace ShowcaseHarness
                     // past clip.length, so the phase is taken against the clip's own length.
                     float phase = clip.length > 0f ? Mathf.Clamp01(clipSec / clip.length) : 0f;
 
+                    footGoals?.Evaluate(clipSec);
                     RestoreLeftRestPose();
                     clip.SampleAnimation(leftSampleTarget, clipSec);
+                    footGoals?.Apply();
 
                     var clipBuffer = em.GetBuffer<ClipAsset>(rigEntity);
                     var clipId = Names.ClipAt(clipBuffer.AsNativeArray().AsReadOnlySpan(), c);
@@ -379,6 +384,7 @@ namespace ShowcaseHarness
                 {
                     character = CharacterName,
                     clip = clipLabel,
+                    foot_ik = footGoals != null,
                     duration_sec = duration,
                     frame_count = clipFrames,
                     extra_bone_count = ExtraBoneCount,
@@ -391,6 +397,7 @@ namespace ShowcaseHarness
                     mean_pixel_mad = madCount > 0 ? (float)(madSum / madCount) : 0f,
                     status = pass ? "PASS" : "FAIL",
                 });
+                footGoals?.Dispose();
             }
 
             report.total_frames = totalRecordedFrames;

@@ -134,6 +134,10 @@ namespace ShowcaseHarness.Editor
             rig.DiscoverClips = false;
             rig.Clips = new List<AnimationClip>(charGroup.Clips);
             rig.ClipOptions.Clear();
+            // A clip played by a Foot IK state in the pack's controllers is baked with Unity's foot goals.
+            var footIK = FootIKClips();
+            foreach (var clip in charGroup.Clips.Where(footIK.Contains).Distinct())
+                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions, ApplyFootIK = true });
             rig.Autoplay = charGroup.Clips.Count > 0 ? charGroup.Clips[0] : null;
             EditorUtility.SetDirty(rig);
 
@@ -220,8 +224,9 @@ namespace ShowcaseHarness.Editor
             rec.CameraLookOffset = camLook;
             rec.LeftOrigin = leftOrigin;
             rec.RightOrigin = rightOrigin;
+            rec.ClipFootIK = charGroup.Clips.Select(c => c != null && footIK.Contains(c)).ToArray();
             rec.Transitions = transitions;
-            rec.LeftController = transitions ? TransitionController(charGroup.Clips) : null;
+            rec.LeftController = transitions ? TransitionController(charGroup.Clips, footIK) : null;
 
             EditorSceneManager.SaveScene(main, MainScenePath);
             AssetDatabase.SaveAssets();
@@ -241,16 +246,29 @@ namespace ShowcaseHarness.Editor
         }
 
         // One state per clip, named by index, so the recorder can cross-fade with Unity's own Animator.
-        static RuntimeAnimatorController TransitionController(IReadOnlyList<AnimationClip> clips)
+        static RuntimeAnimatorController TransitionController(IReadOnlyList<AnimationClip> clips, HashSet<AnimationClip> footIK)
         {
             var path = GeneratedDir + "/TransitionController.controller";
             AssetDatabase.DeleteAsset(path);
             var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(path);
             var machine = controller.layers[0].stateMachine;
             for (var i = 0; i < clips.Count; i++)
-                machine.AddState("c" + i).motion = clips[i];
+            {
+                var state = machine.AddState("c" + i);
+                state.motion = clips[i];
+                state.iKOnFeet = clips[i] != null && footIK.Contains(clips[i]);
+            }
             AssetDatabase.SaveAssets();
             return controller;
+        }
+
+        // Clips that some state in the pack's controllers plays with Foot IK ticked.
+        static HashSet<AnimationClip> FootIKClips()
+        {
+            var result = new HashSet<AnimationClip>();
+            foreach (var guid in AssetDatabase.FindAssets("t:AnimatorController t:AnimatorOverrideController", new[] { "Assets/ActivePack" }))
+                AnimationDiscovery.FootIKClips(AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(AssetDatabase.GUIDToAssetPath(guid)), result);
+            return result;
         }
 
         public static string InspectActivePack(string packId, string slug, string packName)

@@ -158,7 +158,7 @@ def build_part_notes(report: dict, stream_info: dict, part_label: str = "") -> s
     ]
     for c in clips[:80]:
         lines.append(
-            f"| {c.get('character')} | {c.get('clip')} | {c.get('frame_count', 0)} | {c.get('extra_bone_count', 0)} | "
+            f"| {c.get('character')} | {c.get('clip')}{' (Foot IK)' if c.get('foot_ik') else ''} | {c.get('frame_count', 0)} | {c.get('extra_bone_count', 0)} | "
             f"{c.get('max_bone_rot_deg', 0.0):.3f} | {c.get('max_bone_pos_cm', 0.0):.3f} | `{c.get('worst_bone')}` | {c.get('status')} |"
         )
     if len(clips) > 80:
@@ -194,6 +194,7 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
     characters_seen = []
     max_extra = 0
     max_rigid = 0
+    foot_ik_clips = 0
 
     mp4_files = []
     png_files = []
@@ -233,6 +234,8 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
             else:
                 total_clips += 1
                 total_passed += 1
+            if c.get("foot_ik"):
+                foot_ik_clips += 1
             overall_max_rot = max(overall_max_rot, rot)
             overall_max_pos = max(overall_max_pos, pos)
             mad_sum += mad
@@ -276,6 +279,8 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
            f"({skin_check_clips} recordings, all PASS): "
            + ", ".join(f"{c} (clips from {src})" for c, src in skin_checks.items())] if skin_checks else []),
         f"- **Max Extra Bones / Rigid Attachments:** {max_extra} / {max_rigid}",
+        *([f"- **Foot IK:** {foot_ik_clips} recording(s) play a clip from an Animator state with Foot IK ticked; "
+           "both sides solve the feet to the goals stored in the clip"] if foot_ik_clips else []),
         f"- **Overall Max Bone Parity Error:** {overall_max_rot:.3f}° / {overall_max_pos:.3f} cm (gate: `<= 1.0° / 1.0 cm`)",
         f"- **Mean Mid-Clip Visual MAD:** {mean_mad:.4f}",
         "",
