@@ -8,7 +8,6 @@ import shutil
 import tarfile
 
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
-REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
 STAGE_DIR = pathlib.Path(os.environ.get("SA_STAGE_DIR", pathlib.Path.home() / ".cache" / "sa-pack-stage"))  # a staged .unitypackage can be several GB
 ACTIVE_PACK = PROJECT / "Assets" / "ActivePack"
 SA_MATERIALS = PROJECT / "Assets" / "SA" / "Materials"
@@ -40,7 +39,6 @@ def clean_workspace() -> None:
         PROJECT / "Assets" / "SA" / "Shaders.meta",
         GENERATED,
         PROJECT / "Assets" / "ShowcaseHarness" / "Generated.meta",
-        REC_DIR,
     ]:
         safe_remove(p)
     ACTIVE_PACK.mkdir(parents=True, exist_ok=True)
@@ -120,9 +118,7 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
     skipped += sum(1 for f in staging.glob("*.asset") if f.stem not in paths)
     safe_remove(staging)
 
-    rec_dir = REC_DIR
-    rec_dir.mkdir(parents=True, exist_ok=True)
-    summary = {
+    return {
         "pkg_id": str(meta_info.get("id", pkg_dir.name.split("_")[0])),
         "slug": meta_info.get("slug", pkg_dir.name.split("_", 1)[1] if "_" in pkg_dir.name else pkg_dir.name),
         "name": meta_info.get("name", pkg_dir.name),
@@ -131,8 +127,6 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
         "dirs_created": dirs_created,
         "skipped": skipped,
     }
-    (rec_dir / "pack_meta.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    return summary
 
 
 def main() -> None:

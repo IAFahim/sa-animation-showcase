@@ -461,6 +461,8 @@ def main() -> None:
         result = record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
         if result.get("no_animations"):
             sys.exit(NO_ANIMATIONS_EXIT)
+        if not args.record_only:
+            publish_only(args.pkg_id, args.slug, args.name)
 
 
 if __name__ == "__main__":
