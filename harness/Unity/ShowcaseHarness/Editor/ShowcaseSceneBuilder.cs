@@ -92,6 +92,12 @@ namespace ShowcaseHarness.Editor
             leftInstance.transform.SetParent(leftAnchor.transform, false);
             leftInstance.transform.localPosition = Vector3.zero;
             leftInstance.transform.localRotation = Quaternion.identity;
+            // A model imported with Optimize Game Objects has no bone Transforms, so a disabled Animator cannot be sampled
+            // and there is nothing to compare: expose them, as SA's conversion does. The pose Unity plays is the same.
+            PrefabUtility.UnpackPrefabInstance(leftInstance, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            foreach (var animator in leftInstance.GetComponentsInChildren<Animator>(true))
+                if (!animator.hasTransformHierarchy)
+                    AnimatorUtility.DeoptimizeTransformHierarchy(animator.gameObject);
             var leftAnimator = leftInstance.GetComponentInChildren<Animator>(true);
             if (leftAnimator != null)
             {
@@ -145,6 +151,10 @@ namespace ShowcaseHarness.Editor
             var errors = new List<string>();
             var skeleton = (List<Transform>)typeof(CharacterSetup).Assembly.GetType("SA.Editor.RigBuilder").GetMethod("Skeleton").Invoke(null, new object[] { rightInstance.transform, rig.Clips, skins, errors, rig.ExtraBones });
             var bonePaths = skeleton.Select(b => AnimationUtility.CalculateTransformPath(b, rightInstance.transform)).ToArray();
+            // Every compared bone needs its Unity counterpart; a bone missing on the left would pass parity unchecked.
+            var unmatched = bonePaths.Where(p => !string.IsNullOrEmpty(p) && leftInstance.transform.Find(p) == null).ToArray();
+            if (unmatched.Length > 0)
+                errors.Add($"{unmatched.Length} of {bonePaths.Length} SA bones have no Transform on Unity's side, e.g. {string.Join(", ", unmatched.Take(3))}");
 
             var skinBoneSet = new HashSet<Transform>();
             foreach (var s in skins)

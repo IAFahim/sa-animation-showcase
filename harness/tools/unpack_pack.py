@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import gzip
 import json
 import os
 import pathlib
@@ -15,6 +16,13 @@ GENERATED = PROJECT / "Assets" / "ShowcaseHarness" / "Generated"
 MANIFEST = PROJECT / "Packages" / "manifest.json"
 MANIFEST_BASE = PROJECT / "UserSettings" / "sa-manifest.base.json"  # the project's own manifest, saved before the first pack touches it
 GUID = re.compile(r"[0-9a-fA-F]{32}")
+
+
+def package_stream(raw):
+    """A .unitypackage as a forward-only stream. tarfile's own "r|gz" reader breaks on the FEXTRA header Unity writes, so gzip reads it."""
+    gzipped = raw.read(2) == b"\x1f\x8b"
+    raw.seek(0)
+    return gzip.GzipFile(fileobj=raw) if gzipped else raw
 
 
 def safe_remove(path: pathlib.Path) -> None:
@@ -62,7 +70,7 @@ def unpack_unitypackage(pkg_dir: pathlib.Path) -> dict:
     safe_remove(staging)
     staging.mkdir(parents=True)
     paths = {}
-    with tarfile.open(pkg_file, "r|*") as tf:
+    with open(pkg_file, "rb") as raw, package_stream(raw) as stream, tarfile.open(fileobj=stream, mode="r|") as tf:
         for member in tf:
             if not member.isfile():
                 continue
