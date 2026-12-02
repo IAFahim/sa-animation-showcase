@@ -99,7 +99,7 @@ namespace ShowcaseHarness.Editor
             // meshes and textures; the chosen characters are reloaded by path at the end.
             // A character is identified by the mesh assets it renders, so the same model saved as
             // several prefabs (one per render pipeline) or shipped as its source FBX is recorded once.
-            var candidates = new List<(string path, string name, string meshKey, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel)>();
+            var candidates = new List<(string path, string name, string meshKey, string meshShape, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel, bool hasAnimator)>();
             var rigByPath = new Dictionary<string, RigShape>();
             void AddCandidate(string path, bool isPrefab)
             {
@@ -121,11 +121,15 @@ namespace ShowcaseHarness.Editor
                 }
                 if (meshes.Count > 0)
                 {
-                    bool isHuman = anim != null && anim.avatar != null && anim.avatar.isHuman;
                     bool isAnimModel = !isPrefab && clipAssetPaths.Contains(path) &&
                         (IsAnimationFolder(path, rootDir) || IsModelAtClipName(path));
+                    // An animation file imported as Humanoid with Copy From Other gets no Animator; its importer still says Humanoid.
+                    bool isHuman = anim != null && anim.avatar != null
+                        ? anim.avatar.isHuman
+                        : isAnimModel && AssetImporter.GetAtPath(path) is ModelImporter importer && importer.animationType == ModelImporterAnimationType.Human;
                     var meshKey = string.Join(",", meshes.Select(m => MeshKey(m.mesh, m.name, path)).OrderBy(x => x, StringComparer.Ordinal));
-                    candidates.Add((path, go.name, meshKey, meshes.Count, isPrefab, isHuman, isAnimModel));
+                    var meshShape = string.Join(",", smrs.Select(m => m.sharedMesh != null ? m.sharedMesh.vertexCount : 0).OrderBy(x => x));
+                    candidates.Add((path, go.name, meshKey, meshShape, meshes.Count, isPrefab, isHuman, isAnimModel, anim != null));
                     rigByPath[path] = RigShape.Of(go, skinBones, isHuman);
                 }
                 ReleaseLoadedAssets();
@@ -137,9 +141,18 @@ namespace ShowcaseHarness.Editor
             ReleaseLoadedAssets(force: true);
 
             // An animation file that still carries its mesh is the same creature as the model whose rig it fits.
-            var filteredCandidates = candidates
-                .Where(c => !(c.isAnimModel && candidates.Any(d => !d.isAnimModel && rigByPath[c.path].FitsOn(rigByPath[d.path]))))
-                .ToList();
+            // A pack that ships no such model (only animation files, one of them a T-pose) keeps one animation
+            // file per body, preferring one with its own Animator: the others whose skinned meshes have the same
+            // vertex counts are the same creature (the mesh can be renamed between exports), not more characters.
+            var filteredCandidates = new List<(string path, string name, string meshKey, string meshShape, int meshCount, bool isPrefab, bool isHuman, bool isAnimModel, bool hasAnimator)>();
+            foreach (var candidate in candidates.OrderBy(x => x.isAnimModel).ThenByDescending(x => x.hasAnimator).ThenBy(x => x.path, StringComparer.Ordinal))
+            {
+                if (candidate.isAnimModel && candidates.Any(d => !d.isAnimModel && rigByPath[candidate.path].FitsOn(rigByPath[d.path])))
+                    continue;
+                if (candidate.isAnimModel && filteredCandidates.Any(d => d.isAnimModel && d.isHuman == candidate.isHuman && d.meshShape == candidate.meshShape))
+                    continue;
+                filteredCandidates.Add(candidate);
+            }
 
             if (filteredCandidates.Count > 0)
             {

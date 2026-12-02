@@ -1,6 +1,6 @@
 # SA Animation Showcase
 
-Side-by-side verification videos comparing **Unity Built-in (`Animator` / `PlayableGraph`)** vs **SA ECS (`com.sa.unity` GPU Skinning & Entities Graphics)** across **32 Unity Asset Store animation and character packs and 5 vex-studio UPM packages**.
+Side-by-side verification videos comparing **Unity Built-in (`Animator` / `PlayableGraph`)** vs **SA ECS (`com.sa.unity` GPU Skinning & Entities Graphics)** across **32 Unity Asset Store animation and character packs and 9 vex-studio UPM packages**.
 
 Every GitHub Release corresponds to one Asset Store pack and contains:
 - Synchronized side-by-side H.264 MP4 video(s) playing every animation clip in the pack
@@ -13,7 +13,25 @@ When several characters share one rig and the pack's clips all go to one of them
 
 > **Note:** No proprietary Asset Store models, animations, textures, or `.unitypackage` files are stored in this repository or its releases. Only verification videos, contact sheets, and parity metrics are published.
 
-## Releases (37 Packs)
+## Foot IK
+
+In Unity, a state in an Animator Controller can tick **Foot IK**, which pulls the feet onto the clip's own foot goals. When a state in a pack plays a clip with Foot IK ticked, the recording uses Foot IK on both sides:
+- Unity's side samples that clip through a playable with Foot IK on.
+- SA bakes the clip with its Foot IK tick (`ClipSettings.ApplyFootIK`).
+
+So the parity check compares the planted feet. Release notes mark those clips. All other packs have no state with Foot IK ticked.
+
+| Pack | States with Foot IK | Clips played with Foot IK | Largest bone rotation error on those clips |
+|---|---|---|---|
+| 151650 Human Melee Animations | 301 of 421 | 159 of 310 | 0.11° |
+| 165785 Human Melee Animations FREE | 84 of 120 | 52 of 94 | 0.11° |
+| 182928 Platform Animation | 267 of 683 | 222 of 614 | 0.02° |
+| 291284 MC Sample - Believable 3D Animations | 120 of 123 | 113 of 129 | 0.02° |
+| vex-firemage | 5 of 6 | 5 of 6 | 0.00° |
+| vex-neophyte | 3 of 3 | 3 of 3 | 0.00° |
+| vex-dual-sword-animation-pack | 1 of 1 | 1 of 937 | 0.00° |
+
+## Releases (41 Packs)
 
 ### 3D Animations (18 Packs)
 | # | Pack ID | Pack Name | Status | Clips | Rig / Extra Bones | Release |
@@ -33,7 +51,7 @@ When several characters share one rig and the pack's clips all go to one of them
 | 13 | 291284 | MC Sample - Believable 3D Animations by MoCap Central | Verified | 129 (2 chars) | extra:0 attach:5 · max 0.02° / 0.01 cm | [291284-mc-sample-believable-3d-animations-by-mocap-central](https://github.com/IAFahim/sa-animation-showcase/releases/tag/291284-mc-sample-believable-3d-animations-by-mocap-central) |
 | 14 | 317431 | Nodachi Sword Animation Pack | Verified | 956 (2 chars) | extra:3 attach:2 · max 0.13° / 0.00 cm | [317431-nodachi-sword-animation-pack](https://github.com/IAFahim/sa-animation-showcase/releases/tag/317431-nodachi-sword-animation-pack) |
 | 15 | 174258 | Orientalism Dual Blade Anim Set | Verified | 225 (1 chars) | extra:1 attach:3 · max 0.09° / 0.00 cm | [174258-orientalism-dual-blade-anim-set](https://github.com/IAFahim/sa-animation-showcase/releases/tag/174258-orientalism-dual-blade-anim-set) |
-| 16 | 182928 | Platform Animation | Verified | 614 (1 chars) | extra:3 attach:1 · max 0.10° / 0.00 cm | [182928-platform-animation](https://github.com/IAFahim/sa-animation-showcase/releases/tag/182928-platform-animation) |
+| 16 | 182928 | Platform Animation | Verified | 614 (1 chars) | extra:3 attach:1 · max 0.02° / 0.00 cm | [182928-platform-animation](https://github.com/IAFahim/sa-animation-showcase/releases/tag/182928-platform-animation) |
 | 17 | 355538 | Scythe Animation Pack | Verified | 1046 (2 chars) | extra:4 attach:2 · max 0.10° / 0.02 cm | [355538-scythe-animation-pack](https://github.com/IAFahim/sa-animation-showcase/releases/tag/355538-scythe-animation-pack) |
 | 18 | 230582 | Stylish Dual Blade Pack | Verified | 379 (1 chars) | extra:8 attach:1 · max 0.10° / 0.00 cm | [230582-stylish-dual-blade-pack](https://github.com/IAFahim/sa-animation-showcase/releases/tag/230582-stylish-dual-blade-pack) |
 
@@ -55,8 +73,22 @@ When several characters share one rig and the pack's clips all go to one of them
 | 31 | 318325 | Stylized Magic Construct | Verified | 37 (1 chars) | extra:24 attach:4 · max 0.09° / 0.00 cm | [318325-stylized-magic-construct](https://github.com/IAFahim/sa-animation-showcase/releases/tag/318325-stylized-magic-construct) |
 | 32 | 336692 | Wooden Golem | Verified | 14 (1 chars) | extra:9 attach:1 · max 0.00° / 0.00 cm | [336692-wooden-golem](https://github.com/IAFahim/sa-animation-showcase/releases/tag/336692-wooden-golem) |
 
-### vex-studio UPM Packages (5 Packs)
+### vex-studio UPM Packages (9 Packs)
 Packed from the `vex-studio/*-unity-package` repositories at the commits the game's manifest pins (`harness/tools/upm_pack.py`).
+
+Four of these are the game's copies of Asset Store packs listed above, changed by the game. Each is recorded in full, because the added clips appear only in the game's copy (clip files compared by path):
+
+| Package | Asset Store pack | Added in the game's copy | Removed |
+|---|---|---|---|
+| Brutal Double Axe | 155602 | 4 `.anim` clips | 43 root-motion FBX clips: locomotion, idles, jumps, rises, turns, equip |
+| Dual Sword | 271403 | 12 clips (9 `.anim`, `Execution_01` to `_03` FBX), plus a controller that plays `Execution_01` with Foot IK | none |
+| Great DualBlade | 198205 | 2 `.anim` clips | none |
+| Great Sword | 260640 | 13 `.anim` clips and a demo controller | none |
+
+Other packages the manifest pins need no release of their own:
+
+- `com.grruzam.dualblade.animation` has the same 386 clip and controller files as 230582 (Stylish Dual Blade Pack).
+- These ship effects or props with no animation clips: `arvex-sword`, `gabriel-aguiar-productions-1`, `hovl-studio`, `master-magic-fx`, `master-stylized-projectiles`, `piloto-realistic` and `piloto-roguelike-ii`.
 
 | # | Pack ID | Pack Name | Status | Clips | Rig / Extra Bones | Release |
 |---:|---:|---|---|---|---|---|
@@ -65,3 +97,7 @@ Packed from the `vex-studio/*-unity-package` repositories at the commits the gam
 | 35 | vex-gabriel-aguiar-productions | Gabriel Aguiar Productions | Verified | 33 (5 chars) | extra:140 attach:13 · max 0.00° / 0.00 cm | [vex-gabriel-aguiar-productions-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-gabriel-aguiar-productions-unity-package) |
 | 36 | vex-lutha | Lutha | Verified | 10 (1 chars) | extra:1 attach:2 · max 0.00° / 0.00 cm | [vex-lutha-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-lutha-unity-package) |
 | 37 | vex-neophyte | Neophyte | Verified | 3 (1 chars) | extra:3 attach:3 · max 0.00° / 0.00 cm | [vex-neophyte-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-neophyte-unity-package) |
+| 38 | vex-brutal-double-axe-anim-set | Brutal Double Axe AnimSet | Verified | 192 (1 chars) | extra:9 attach:3 · max 0.00° / 0.00 cm | [vex-brutal-double-axe-anim-set-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-brutal-double-axe-anim-set-unity-package) |
+| 39 | vex-dual-sword-animation-pack | Dual Sword Animation Pack | Verified | 937 (2 chars) | extra:4 attach:3 · max 0.00° / 0.00 cm | [vex-dual-sword-animation-pack-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-dual-sword-animation-pack-unity-package) |
+| 40 | vex-greatdualblade-animset | Great DualBlade AnimSet | Verified | 171 (1 chars) | extra:9 attach:3 · max 0.00° / 0.00 cm | [vex-greatdualblade-animset-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-greatdualblade-animset-unity-package) |
+| 41 | vex-greatsword-animations | Great Sword Animations | Verified | 817 (2 chars) | extra:3 attach:2 · max 0.02° / 0.03 cm | [vex-greatsword-animations-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-greatsword-animations-unity-package) |
