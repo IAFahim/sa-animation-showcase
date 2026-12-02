@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using SA;
@@ -37,7 +38,8 @@ namespace ShowcaseHarness.Editor
             int clipStart = 0,
             int clipEnd = -1,
             string outputDir = "/tmp/sa-rec",
-            bool transitions = false)
+            bool transitions = false,
+            bool mirror = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -151,6 +153,9 @@ namespace ShowcaseHarness.Editor
             var errors = new List<string>();
             var skeleton = (List<Transform>)typeof(CharacterSetup).Assembly.GetType("SA.Editor.RigBuilder").GetMethod("Skeleton").Invoke(null, new object[] { rightInstance.transform, rig.Clips, skins, errors, rig.ExtraBones });
             var bonePaths = skeleton.Select(b => AnimationUtility.CalculateTransformPath(b, rightInstance.transform)).ToArray();
+            int mirrorKept = 0, mirrorUnmatched = 0, mirrorSelfOffCentre = 0;
+            var mirrorNotes = new List<string>();
+            var mirrorSource = mirror ? MirrorSources(rightInstance.transform, skeleton, mirrorNotes, out mirrorKept, out mirrorUnmatched, out mirrorSelfOffCentre) : Array.Empty<int>();
             // Every compared bone needs its Unity counterpart; a bone missing on the left would pass parity unchecked.
             var unmatched = bonePaths.Where(p => !string.IsNullOrEmpty(p) && leftInstance.transform.Find(p) == null).ToArray();
             if (unmatched.Length > 0)
@@ -237,6 +242,8 @@ namespace ShowcaseHarness.Editor
             rec.ClipFootIK = charGroup.Clips.Select(c => c != null && footIK.Contains(c)).ToArray();
             rec.Transitions = transitions;
             rec.LeftController = transitions ? TransitionController(charGroup.Clips, footIK) : null;
+            rec.Mirror = mirror;
+            rec.MirrorSource = mirrorSource;
 
             EditorSceneManager.SaveScene(main, MainScenePath);
             AssetDatabase.SaveAssets();
@@ -251,6 +258,10 @@ namespace ShowcaseHarness.Editor
                 rigid_attachments = rigidCount,
                 upgraded_materials = upgradedMaterials,
                 is_fallback = charGroup.IsFallback,
+                mirror_kept = mirrorKept,
+                mirror_unmatched = mirrorUnmatched,
+                mirror_self_off_centre = mirrorSelfOffCentre,
+                mirror_notes = mirrorNotes.ToArray(),
                 errors = errors.ToArray(),
             });
         }
@@ -270,6 +281,36 @@ namespace ShowcaseHarness.Editor
             }
             AssetDatabase.SaveAssets();
             return controller;
+        }
+
+        // The bone each SA bone plays when mirrored, from the table SA bakes into the rig: itself for a centre bone or a
+        // prop nothing pairs with, -1 for one that keeps its own pose. The table is SA's, so the rest pose checks it:
+        // unmatched counts pairs whose source, reflected at rest, lands more than 1 cm from the bone, and
+        // selfOffCentre counts bones mirrored onto themselves more than 1 cm off the centre plane (props).
+        static int[] MirrorSources(Transform root, List<Transform> skeleton, List<string> notes, out int kept, out int unmatched, out int selfOffCentre)
+        {
+            var table = (BoneMirror[])typeof(CharacterSetup).Assembly.GetType("SA.Editor.RigBuilder").GetMethod("MirrorTable").Invoke(null, new object[] { root, skeleton });
+            kept = unmatched = selfOffCentre = 0;
+            for (var b = 0; b < table.Length; b++)
+            {
+                var source = table[b].Source;
+                if (source < 0)
+                {
+                    kept++;
+                    continue;
+                }
+                var from = root.InverseTransformPoint(skeleton[source].position);
+                var to = root.InverseTransformPoint(skeleton[b].position);
+                var miss = Vector3.Distance(new Vector3(-from.x, from.y, from.z), to);
+                if (miss <= 0.01f)
+                    continue;
+                notes.Add(string.Format(CultureInfo.InvariantCulture, "{0} <- {1} {2:F1} cm", skeleton[b].name, skeleton[source].name, miss * 100f));
+                if (source == b)
+                    selfOffCentre++;
+                else
+                    unmatched++;
+            }
+            return table.Select(m => m.Source).ToArray();
         }
 
         // Clips that some state in the pack's controllers plays with Foot IK ticked.
@@ -419,6 +460,10 @@ namespace ShowcaseHarness.Editor
             public int rigid_attachments;
             public int upgraded_materials;
             public bool is_fallback;
+            public int mirror_kept;
+            public int mirror_unmatched;
+            public int mirror_self_off_centre;
+            public string[] mirror_notes;
             public string[] errors;
         }
 

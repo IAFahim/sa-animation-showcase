@@ -168,8 +168,8 @@ def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
 
 
 def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
-                part_dir: pathlib.Path, transitions: bool = False) -> None:
-    """Build one character's scene, play it, and wait for the recorder to finish in part_dir."""
+                part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False) -> dict:
+    """Build one character's scene, play it, wait for the recorder to finish in part_dir, and return the build summary."""
     if part_dir.exists():
         shutil.rmtree(part_dir)
     part_dir.mkdir(parents=True)
@@ -178,7 +178,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
     build_code = (
         f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
         f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
-        f"{json.dumps(str(part_dir))}, {str(transitions).lower()});"
+        f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()});"
     )
     build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
     print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
@@ -205,6 +205,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
         raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
 
     wait_for_edit_mode(timeout_sec=120.0)
+    return build_info
 
 
 def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> None:
@@ -234,6 +235,42 @@ def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> 
                   f"jump cut {s['cut_jump_cm']:.2f} unity {s['unity_peak_cm']:.2f} sa {s['sa_peak_cm']:.2f} "
                   f"own {s['normal_peak_cm']:.2f} cm | accel cut {s['cut_accel_cm']:.2f} unity {s['unity_peak_accel_cm']:.2f} "
                   f"sa {s['sa_peak_accel_cm']:.2f} own {s['normal_peak_accel_cm']:.2f} cm", flush=True)
+
+
+def record_mirror(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int) -> None:
+    """Play each character's first max_clips clips with SA's Mirror, against Unity's plain pose reflected left to right.
+
+    Each SA bone is compared with its mirror partner on Unity's side, reflected across the character's left/right
+    plane; Unity's panel is drawn flipped. Parts land in <rec>/<pack>/mirror, one per character.
+    """
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    if not skip_unpack:
+        unpack_pack(pkg_id, slug)
+    out_root = REC_DIR / pkg_id / "mirror"
+    if out_root.exists():
+        shutil.rmtree(out_root)
+    for ch in inspect_pack(pkg_id, slug, name)["characters"]:
+        ci, clip_count = int(ch["index"]), int(ch["clip_count"])
+        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
+        built = record_part(pkg_id, slug, name, ci, 0, min(clip_count, max_clips) - 1, part_dir, mirror=True)
+        print(f"[mirror] {part_dir.name}: {built['bone_count']} bones, {built['mirror_kept']} keep their pose, "
+              f"{built['mirror_self_off_centre']} props mirror onto themselves, "
+              f"{built['mirror_unmatched']} pairs more than 1 cm off the reflection at rest", flush=True)
+        for note in built.get("mirror_notes", []):
+            print(f"[mirror]   rest: {note}", flush=True)
+        report_path = part_dir / "report.json"
+        clips = json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
+        if not clips:
+            print(f"[mirror] {part_dir.name}: no clips recorded", flush=True)
+            continue
+        passed = sum(1 for c in clips if c.get("status") == "PASS")
+        print(f"[mirror] {part_dir.name}: {passed}/{len(clips)} PASS | "
+              f"max_rot={max(float(c.get('max_bone_rot_deg', 0.0)) for c in clips):.4f}deg | "
+              f"max_pos={max(float(c.get('max_bone_pos_cm', 0.0)) for c in clips):.4f}cm", flush=True)
+        for c in clips:
+            print(f"[mirror]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
+                  f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm worst {c.get('worst_bone')}", flush=True)
 
 
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
@@ -447,6 +484,8 @@ def main() -> None:
     mode.add_argument("--publish-only", action="store_true")
     mode.add_argument("--transitions", action="store_true",
                       help="record clip switches (Unity cross-fade beside SA inertialization) instead of parity")
+    mode.add_argument("--mirror", action="store_true",
+                      help="record clips with SA's Mirror against Unity's plain pose reflected left to right, instead of plain")
     ap.add_argument("--skip-unpack", action="store_true")
     ap.add_argument("--max-clips", type=int, default=80)
     ap.add_argument("--resume", action="store_true",
@@ -457,6 +496,8 @@ def main() -> None:
         publish_only(args.pkg_id, args.slug, args.name)
     elif args.transitions:
         record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack)
+    elif args.mirror:
+        record_mirror(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
     else:
         result = record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
         if result.get("no_animations"):

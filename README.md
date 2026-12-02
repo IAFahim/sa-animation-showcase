@@ -31,6 +31,22 @@ So the parity check compares the planted feet. Release notes mark those clips. A
 | vex-neophyte | 3 of 3 | 3 of 3 | 0.00° |
 | vex-dual-sword-animation-pack | 1 of 1 | 1 of 937 | 0.00° |
 
+## Mirror
+
+SA plays any clip mirrored left to right (`PlayOptions.WithMirror`, or the per-clip **Mirror** tick), so a right-hand stab becomes a left-hand one with no second clip. `harness/tools/run_pack.py --mirror` records each character's first clips with SA's Mirror on and compares every bone with Unity's plain pose reflected across the character's left/right plane:
+- a bone with a partner (`LeftArm`/`RightArm`) is compared with its partner's pose, reflected and turned into the bone's own rest frame;
+- a centre bone, or a prop nothing pairs with that hangs from the root or a centre bone, is compared with its own reflected pose; a prop off the centre plane with its own mesh is flipped across the mesh's thinnest axis, as SA does;
+- a bone under a hand that SA leaves unmirrored (a sword held in one hand) keeps Unity's offset from its parent.
+
+The partners come from SA's own table, so a wrong pairing would match itself. The run therefore lists every pair whose partner, reflected at rest, lands more than 1 cm from the bone; on these packs they are the rest pose's own asymmetry (Neophyte's legs and fingers, 1.0 to 3.7 cm) and the Dual Sword weapon holders (32.1 cm). In the video Unity's panel is drawn flipped, so it shows the reflection beside SA's mirror. These recordings are local checks; no release carries them.
+
+| Pack | Characters | Clips | Passed | Largest bone error |
+|---|---|---|---|---|
+| vex-neophyte | 1 | 3 | 3 | 0.0004° / 0.0011 cm |
+| vex-dual-sword-animation-pack | 2 | 80 (40 each) | 80 | 0.0012° / 0.0012 cm |
+
+Unity's own Humanoid mirror (an Animator state with **Mirror** ticked) is not this reflection. On Neophyte (7000.0.0a21) SA's mirror missed that state by 155° to 180° and 139 to 233 cm on all 3 clips: the mirrored state spreads arms that the plain stab holds low. The same Animator states with Mirror unticked look the same as the plain recording frame by frame (checked by eye, not measured). This was measured on Neophyte only. A clip copy with its mirror setting on is ignored by `SampleAnimation`, and a clip playable mirrors only the root.
+
 ## Releases (41 Packs)
 
 ### 3D Animations (18 Packs)

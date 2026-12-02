@@ -44,6 +44,23 @@ namespace ShowcaseHarness
         public AnimationClip[] Clips = Array.Empty<AnimationClip>();
         public string[] ClipDisplayNames = Array.Empty<string>();
         public bool[] ClipFootIK = Array.Empty<bool>();
+        // Mirror: SA plays each clip with ClipState.Mirror and is compared with Unity's plain pose reflected across the
+        // character's left/right plane: bone b against its partner MirrorSource[b] (itself for a centre bone or a prop
+        // nothing pairs with), turned by the two bones' rest difference. A prop off the centre plane with its own mesh
+        // has no mirrored twin to borrow a rest from, so it is flipped across the mesh's thinnest local axis instead,
+        // which lands a flat prop (a scythe, a sword) on its mirror image. A bone SA leaves unmirrored (-1, such as a
+        // sword under one hand) keeps Unity's offset from its parent, so it follows the mirrored parent. Unity's panel
+        // is drawn flipped, so the video shows the reflection beside SA's. Unity's own Humanoid mirror is not that
+        // reflection: on Neophyte's stab a Mirror-ticked state spreads arms the plain pose holds down (7000.0.0a21),
+        // and a clip copy with its Mirror setting is ignored by SampleAnimation.
+        public bool Mirror;
+        public int[] MirrorSource = Array.Empty<int>();
+        quaternion[] leftRestModel;
+        int[] leftParent;
+        int[] flatAxis;
+        int[] parentsFirst;
+        float3[] mirrorPos;
+        quaternion[] mirrorRot;
         public string[] BonePaths = Array.Empty<string>();
         public string OutputDir = "/tmp/sa-rec";
         public int ClipStartIndex = 0;
@@ -135,6 +152,40 @@ namespace ShowcaseHarness
                     leftBones[b] = string.IsNullOrEmpty(BonePaths[b]) ? LeftRoot.transform : LeftRoot.transform.Find(BonePaths[b]);
                 foreach (var smr in LeftRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                     smr.updateWhenOffscreen = true;
+                leftRestModel = new quaternion[leftBones.Length];
+                for (int b = 0; b < leftBones.Length; b++)
+                    leftRestModel[b] = leftBones[b] != null ? OrthonormalRotation((float4x4)leftBones[b].localToWorldMatrix) : quaternion.identity;
+                var boneIndex = new Dictionary<Transform, int>();
+                for (int b = 0; b < leftBones.Length; b++)
+                    if (leftBones[b] != null)
+                        boneIndex.TryAdd(leftBones[b], b);
+                leftParent = new int[leftBones.Length];
+                var depth = new int[leftBones.Length];
+                for (int b = 0; b < leftBones.Length; b++)
+                {
+                    leftParent[b] = leftBones[b] != null && leftBones[b].parent != null && boneIndex.TryGetValue(leftBones[b].parent, out var p) ? p : -1;
+                    for (var t = leftBones[b]; t != null && t != LeftRoot.transform; t = t.parent)
+                        depth[b]++;
+                }
+                parentsFirst = new int[leftBones.Length];
+                for (int b = 0; b < parentsFirst.Length; b++)
+                    parentsFirst[b] = b;
+                Array.Sort((int[])depth.Clone(), parentsFirst);
+                flatAxis = new int[leftBones.Length];
+                for (int b = 0; b < leftBones.Length; b++)
+                {
+                    var filter = leftBones[b] != null ? leftBones[b].GetComponent<MeshFilter>() : null;
+                    float offCentre = leftBones[b] != null ? Mathf.Abs(LeftRoot.transform.InverseTransformPoint(leftBones[b].position).x) : 0f;
+                    flatAxis[b] = -1;
+                    if (filter != null && filter.sharedMesh != null && offCentre > 0.01f)
+                    {
+                        var size = Vector3.Scale(filter.sharedMesh.bounds.size, leftBones[b].lossyScale);
+                        size = new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z));
+                        flatAxis[b] = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
+                    }
+                }
+                mirrorPos = new float3[leftBones.Length];
+                mirrorRot = new quaternion[leftBones.Length];
             }
 
             if (LeftAnimator != null && !Transitions)
@@ -308,7 +359,8 @@ namespace ShowcaseHarness
                         Speed = 0f,
                         Phase = phase,
                         Weight = 1f,
-                        Fade = 1f
+                        Fade = 1f,
+                        Mirror = Mirror
                     });
 
                     yield return null;
@@ -325,16 +377,18 @@ namespace ShowcaseHarness
                             float3 fp = gpuPoseArr[FocusBoneIndex].c3.xyz;
                             rightFocusOffset = new Vector3(fp.x, 0f, fp.z);
                         }
+                        if (Mirror && leftBones != null)
+                            ReflectLeftPose();
                         for (int b = 0; b < boneCount; b++)
                         {
                             if (leftBones == null || b >= leftBones.Length || leftBones[b] == null)
                                 continue;
-                            float4x4 leftModel = (float4x4)leftBones[b].localToWorldMatrix;
-                            float3 leftPos = leftModel.c3.xyz - (float3)LeftOrigin;
+                            float4x4 leftModel = Mirror ? new float4x4(mirrorRot[b], mirrorPos[b]) : (float4x4)leftBones[b].localToWorldMatrix;
+                            float3 leftPos = Mirror ? mirrorPos[b] : leftModel.c3.xyz - (float3)LeftOrigin;
+                            quaternion leftRot = Mirror ? mirrorRot[b] : OrthonormalRotation(leftModel);
                             float4x4 rightModel = gpuPoseArr[b];
                             float3 rightPos = rightModel.c3.xyz;
                             float posCm = math.distance(leftPos, rightPos) * 100f;
-                            quaternion leftRot = OrthonormalRotation(leftModel);
                             quaternion rightRot = OrthonormalRotation(rightModel);
                             // acos of a dot near 1 bottoms out near 0.09 degrees in float; atan2 of the relative rotation resolves smaller errors.
                             float4 relative = math.mul(math.conjugate(leftRot), rightRot).value;
@@ -434,7 +488,11 @@ namespace ShowcaseHarness
             int fullRow = Width * 4;
             for (int y = 0; y < Height; y++)
             {
-                NativeArray<byte>.Copy(rawL, y * halfRow, rgbaScratch, y * fullRow, halfRow);
+                if (Mirror)
+                    for (int x = 0; x < halfW; x++)
+                        NativeArray<byte>.Copy(rawL, y * halfRow + (halfW - 1 - x) * 4, rgbaScratch, y * fullRow + x * 4, 4);
+                else
+                    NativeArray<byte>.Copy(rawL, y * halfRow, rgbaScratch, y * fullRow, halfRow);
                 NativeArray<byte>.Copy(rawR, y * halfRow, rgbaScratch, y * fullRow + halfRow, halfRow);
             }
             ffmpegInput.Write(rgbaScratch, 0, rgbaScratch.Length);
@@ -468,6 +526,44 @@ namespace ShowcaseHarness
             LeftCamera.transform.LookAt(leftCenter + CameraLookOffset);
             RightCamera.transform.position = rightCenter + CameraOffset;
             RightCamera.transform.LookAt(rightCenter + CameraLookOffset);
+        }
+
+        static quaternion Reflect(quaternion q) => new quaternion(q.value.x, -q.value.y, -q.value.z, q.value.w);
+
+        // Reflect(R) turned 180 degrees so that, with the reflection, it flips only the given local axis.
+        static quaternion FlatFlip(int axis) => axis == 1 ? new quaternion(0f, 0f, 1f, 0f) : axis == 2 ? new quaternion(0f, 1f, 0f, 0f) : quaternion.identity;
+
+        // Unity's plain pose as the mirror should show it, parents before children, relative to LeftOrigin.
+        void ReflectLeftPose()
+        {
+            foreach (int b in parentsFirst)
+            {
+                if (leftBones[b] == null)
+                    continue;
+                var world = (float4x4)leftBones[b].localToWorldMatrix;
+                int source = b < MirrorSource.Length ? MirrorSource[b] : -1;
+                int parent = leftParent[b];
+                if (source >= 0 && source < leftBones.Length && leftBones[source] != null)
+                {
+                    var from = (float4x4)leftBones[source].localToWorldMatrix;
+                    float3 p = from.c3.xyz - (float3)LeftOrigin;
+                    mirrorPos[b] = new float3(-p.x, p.y, p.z);
+                    var turn = source == b && flatAxis[b] >= 0 ? FlatFlip(flatAxis[b]) : math.mul(math.inverse(Reflect(leftRestModel[source])), leftRestModel[b]);
+                    mirrorRot[b] = math.mul(Reflect(OrthonormalRotation(from)), turn);
+                }
+                else if (parent >= 0 && leftBones[parent] != null)
+                {
+                    var parentWorld = (float4x4)leftBones[parent].localToWorldMatrix;
+                    var toParent = math.inverse(OrthonormalRotation(parentWorld));
+                    mirrorPos[b] = mirrorPos[parent] + math.mul(mirrorRot[parent], math.mul(toParent, world.c3.xyz - parentWorld.c3.xyz));
+                    mirrorRot[b] = math.mul(mirrorRot[parent], math.mul(toParent, OrthonormalRotation(world)));
+                }
+                else
+                {
+                    mirrorPos[b] = world.c3.xyz - (float3)LeftOrigin;
+                    mirrorRot[b] = OrthonormalRotation(world);
+                }
+            }
         }
 
         static quaternion OrthonormalRotation(float4x4 m)
