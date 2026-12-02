@@ -92,7 +92,7 @@ Other packages the manifest pins need no release of their own:
 
 | # | Pack ID | Pack Name | Status | Clips | Rig / Extra Bones | Release |
 |---:|---:|---|---|---|---|---|
-| 33 | vex-bonecrusher | BoneCrusher | Verified | 27 (5 chars) | extra:37 attach:4 · max 0.00° / 0.00 cm | [vex-bonecrusher-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-bonecrusher-unity-package) |
+| 33 | vex-bonecrusher | BoneCrusher | Verified | 84 (5 chars) | extra:37 attach:4 · max 0.00° / 0.00 cm | [vex-bonecrusher-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-bonecrusher-unity-package) |
 | 34 | vex-firemage | FireMage | Verified | 6 (1 chars) | extra:6 attach:1 · max 0.00° / 0.00 cm | [vex-firemage-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-firemage-unity-package) |
 | 35 | vex-gabriel-aguiar-productions | Gabriel Aguiar Productions | Verified | 33 (5 chars) | extra:140 attach:13 · max 0.00° / 0.00 cm | [vex-gabriel-aguiar-productions-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-gabriel-aguiar-productions-unity-package) |
 | 36 | vex-lutha | Lutha | Verified | 10 (1 chars) | extra:1 attach:2 · max 0.00° / 0.00 cm | [vex-lutha-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-lutha-unity-package) |
@@ -101,3 +101,5 @@ Other packages the manifest pins need no release of their own:
 | 39 | vex-dual-sword-animation-pack | Dual Sword Animation Pack | Verified | 937 (2 chars) | extra:4 attach:3 · max 0.00° / 0.00 cm | [vex-dual-sword-animation-pack-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-dual-sword-animation-pack-unity-package) |
 | 40 | vex-greatdualblade-animset | Great DualBlade AnimSet | Verified | 171 (1 chars) | extra:9 attach:3 · max 0.00° / 0.00 cm | [vex-greatdualblade-animset-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-greatdualblade-animset-unity-package) |
 | 41 | vex-greatsword-animations | Great Sword Animations | Verified | 817 (2 chars) | extra:3 attach:2 · max 0.02° / 0.03 cm | [vex-greatsword-animations-unity-package](https://github.com/IAFahim/sa-animation-showcase/releases/tag/vex-greatsword-animations-unity-package) |
+
+Clips these releases leave out on purpose: FireMage's `Character04Timeline` and Lutha's `Axe_Combo_TL` each hold 3 Timeline `Recorded` clips that move only the character's root position and no bone, so there is no pose to compare. BoneCrusher's 8 clips of that kind are recorded on `Character05`. Every other clip in these 9 packages is recorded.

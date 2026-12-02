@@ -226,13 +226,16 @@ namespace ShowcaseHarness.Editor
                         else
                             return;
                     }
-                    // A clip filed deeper under a character of the other rig type belongs to that character, and this rig
-                    // cannot play it. Characters of both rig types can share a folder; each then keeps the clips of its rig.
-                    rigClips = rigClips.Where(e =>
-                    {
-                        int any = OwnerOf(e), own = OwnerOf(e, humanRig);
-                        return any < 0 || (own >= 0 && chosen[own].entityRootDir.Length == chosen[any].entityRootDir.Length);
-                    }).ToList();
+                    // A generic clip filed deeper under a Humanoid character moves that character's transforms by path, so
+                    // no generic character elsewhere can play it. Characters of both rig types can share a folder; each then
+                    // keeps the clips of its rig. A Humanoid clip plays on any Humanoid, wherever it is filed (BoneCrusher's
+                    // Humanoid takes sit beside a generic copy of the same file).
+                    if (!humanRig)
+                        rigClips = rigClips.Where(e =>
+                        {
+                            int any = OwnerOf(e), own = OwnerOf(e, humanRig);
+                            return any < 0 || (own >= 0 && chosen[own].entityRootDir.Length == chosen[any].entityRootDir.Length);
+                        }).ToList();
                     if (rigClips.Count == 0) return;
 
                     if (poolIndices.Count == 1)
