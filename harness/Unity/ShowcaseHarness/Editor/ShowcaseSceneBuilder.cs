@@ -101,6 +101,10 @@ namespace ShowcaseHarness.Editor
                 if (!animator.hasTransformHierarchy)
                     AnimatorUtility.DeoptimizeTransformHierarchy(animator.gameObject);
             var leftAnimator = leftInstance.GetComponentInChildren<Animator>(true);
+            // Unity's cross-fade needs an Animator, and a pack can keep one only on its FBX (Dual Sword's prefab has
+            // none). Generic clips play on a bare Animator by path.
+            if (leftAnimator == null && transitions)
+                leftAnimator = leftInstance.AddComponent<Animator>();
             if (leftAnimator != null)
             {
                 leftAnimator.runtimeAnimatorController = null;

@@ -232,7 +232,7 @@ def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> 
               f"settled offset {data['settled_offset_cm']:.4f} cm", flush=True)
         for s in data["switches"]:
             print(f"[transitions]   {s['from']} -> {s['to']}{' (interrupts)' if s['interrupts_blend'] else ''}: "
-                  f"jump cut {s['cut_jump_cm']:.2f} unity {s['unity_peak_cm']:.2f} sa {s['sa_peak_cm']:.2f} "
+                  f"jump cut {s['cut_jump_cm']:.2f} unity {s['unity_peak_cm']:.2f} sa {s['sa_peak_cm']:.2f} ({s.get('sa_peak_bone', '').split('/')[-1]}) "
                   f"own {s['normal_peak_cm']:.2f} cm | accel cut {s['cut_accel_cm']:.2f} unity {s['unity_peak_accel_cm']:.2f} "
                   f"sa {s['sa_peak_accel_cm']:.2f} own {s['normal_peak_accel_cm']:.2f} cm", flush=True)
 

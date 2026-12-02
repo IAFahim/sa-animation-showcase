@@ -31,6 +31,7 @@ namespace ShowcaseHarness
             public float cut_jump_cm;
             public float unity_peak_cm;
             public float sa_peak_cm;
+            public string sa_peak_bone;
             public float normal_peak_cm;
             public float cut_accel_cm;
             public float unity_peak_accel_cm;
@@ -209,7 +210,12 @@ namespace ShowcaseHarness
                 {
                     row.cut_jump_cm = math.max(row.cut_jump_cm, Jump(cut, t, bones));
                     row.unity_peak_cm = math.max(row.unity_peak_cm, Jump(unity, t, bones));
-                    row.sa_peak_cm = math.max(row.sa_peak_cm, Jump(drawn, t, bones));
+                    float saJump = Jump(drawn, t, bones, out int saBone);
+                    if (saJump > row.sa_peak_cm)
+                    {
+                        row.sa_peak_cm = saJump;
+                        row.sa_peak_bone = saBone >= 0 && saBone < BonePaths.Length ? BonePaths[saBone] : "";
+                    }
                     row.cut_accel_cm = math.max(row.cut_accel_cm, Accel(cut, t, bones));
                     row.unity_peak_accel_cm = math.max(row.unity_peak_accel_cm, Accel(unity, t, bones));
                     row.sa_peak_accel_cm = math.max(row.sa_peak_accel_cm, Accel(drawn, t, bones));
@@ -245,13 +251,23 @@ namespace ShowcaseHarness
             }
         }
 
-        static float Jump(float3[,] pose, int t, int bones)
+        static float Jump(float3[,] pose, int t, int bones) => Jump(pose, t, bones, out _);
+
+        static float Jump(float3[,] pose, int t, int bones, out int bone)
         {
+            bone = -1;
             if (t < 1)
                 return 0f;
             float peak = 0f;
             for (int b = 0; b < bones; b++)
-                peak = math.max(peak, math.distance(pose[t, b], pose[t - 1, b]));
+            {
+                float d = math.distance(pose[t, b], pose[t - 1, b]);
+                if (d > peak)
+                {
+                    peak = d;
+                    bone = b;
+                }
+            }
             return peak * 100f;
         }
 

@@ -47,6 +47,16 @@ The partners come from SA's own table, so a wrong pairing would match itself. Th
 
 Unity's own Humanoid mirror (an Animator state with **Mirror** ticked) is not this reflection. On Neophyte (7000.0.0a21) SA's mirror missed that state by 155° to 180° and 139 to 233 cm on all 3 clips: the mirrored state spreads arms that the plain stab holds low. The same Animator states with Mirror unticked look the same as the plain recording frame by frame (checked by eye, not measured). This was measured on Neophyte only. A clip copy with its mirror setting on is ignored by `SampleAnimation`, and a clip playable mirrors only the root.
 
+## Clip switches
+
+`harness/tools/run_pack.py --transitions` plays each character through up to eight clips with 0.3 s switches. Unity cross-fades with its Animator; SA switches with GPU inertialization. Each switch reports the largest one-frame bone move (from the hips) and the largest acceleration for a hard cut, Unity, SA and the clips' own motion nearby. A switch passes when SA's numbers are no more than the larger of Unity's and the clips' own.
+
+| Pack | Switches | Pass | SA settles on the destination | Worst switch |
+|---|---|---|---|---|
+| vex-dual-sword-animation-pack | 14 | 8 (5 fail, 1 harness artifact) | yes, 0.0005 cm | Combo_Attack_05_All -> Double_Jump: SA 232 cm on `Weapon_L`, Unity 89, hard cut 266 |
+
+SA never pops like a hard cut, but on large switches it whips: the sword flip above runs over about 4 frames where Unity takes 9. The likely cause is in [sa-motion#8](https://github.com/IAFahim/sa-motion/issues/8). In this harness Unity's pose lags SA's clip time by one frame, so a peak at the end of a blend window can land outside Unity's window.
+
 ## Releases (41 Packs)
 
 ### 3D Animations (18 Packs)
