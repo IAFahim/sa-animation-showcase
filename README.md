@@ -61,6 +61,26 @@ SA's hips move 0.000 cm on every clip; Unity's are not pinned. With root motion 
 
 This check found an SA bug, fixed in com.sa.unity `b7393de`: SA used to move the skeleton's top bones back, and on a Humanoid Unity puts the travel in the hips, so Kevin Iglesias' `Rig`, `B-root` and `B-spineProxy` slid back by the whole stride while the body stood still (2.27 m per `Run01_Forward [RM]` loop). The frames looked the same because nothing on those bones is skinned; only the per-bone comparison showed it. SA now moves back the hips, the moving bones above them, and helper bones that follow a body part (the Dual Sword rig's `ik_foot_*` and `ik_hand_gun` targets). SA decides that from its own baked poses, and the harness from Unity's playback, so the two do not share a rule. These recordings are local checks; no release carries them.
 
+## Blend trees (8, 4 and 2 directions)
+
+`harness/tools/run_pack.py --blend-trees` takes a character's idle and its eight looping walk directions. It plays them through Unity 2D Simple Directional blend trees, with all 8 headings, then forward, right, back and left, then forward and back, and through SA's Directional motion with `Blend` on. The idle sits at the centre and each heading one unit out. The velocity speeds up forward, then turns a full circle at the clips' speed, at half of it and at 1.5 times it, then slows to a stop and snaps from forward to back. Unity's tree is set to SA's cycle phase every frame, so the bone error is the weights and the pose blending alone. Bones are compared relative to the hips. The first 0.5 s, where SA's blend starts, is left out.
+
+Dual Sword Animation Pack, largest bone error over each part of the path:
+
+| Character | Headings | Two headings blending (full turn at 1x and 1.5x) | Idle mixing in (speed up, half-speed turn, stop) | Largest one-frame bone move, Unity / SA |
+|---|---|---|---|---|
+| Generic | 8 | 0.001 cm | 0.69 cm | same to 0.01 cm in every part |
+| Generic | 4 | 0.001 cm | 0.69 cm | same to 0.01 cm in every part |
+| Humanoid | 8 | 14.4 cm (median 1.9) | 12.9 cm (median 8.8) | 37.4 / 30.0 cm at most |
+| Humanoid | 4 | 13.6 cm (median 2.3) | 12.4 cm (median 8.5) | 31.2 / 31.1 cm at most |
+| either | 2 | 78 cm | 72 cm | Unity barely moves; see below |
+
+- Generic clips blend the same as Unity's, to 0.001 cm between two headings. The 0.69 cm where the idle mixes in is not explained yet.
+- Unity blends Humanoid clips in muscle space; SA blends the bones it baked for the character. The toes (`ball_l`, `ball_r`) differ most. At the worst frames, the two look the same by eye.
+- A snap from forward to back jumps in both, by the same amount (94 cm on the 8-heading Generic). Neither tree smooths its input; feed the motion a smoothed velocity.
+- **Forward and back only.** Unity's Simple Directional tree with two opposite headings plays the idle for most inputs. Speeding up straight ahead, its largest one-frame move was 1.6 cm, against 6.2 cm for its own 8-heading tree. Probed directly (`AnimatorClipInfo` weights), 0.05 right of forward gave the idle alone, and 0.05 left gave half forward and half back. SA blends each heading by its share of the velocity wherever two neighbouring headings are half a turn or more apart. It walks forward and back like the 8-heading tree and blends into the idle for sideways input.
+- SA's weights match Unity's to 2e-4 in every non-degenerate case probed: 1D, 8 and 4 headings with and without an idle, and 2D Freeform Cartesian (`SA.Animation.MotionBlend` tests). 2D Freeform Directional (polar) is not implemented. A Directional motion holds one ring of headings plus the idle, not a walk ring and a run ring.
+
 ## Retargeting
 
 A character can play clips made for a different skeleton. `harness/tools/run_pack.py --retarget-clips <Assets folder>` plays every clip in that folder on each character of the unpacked pack instead of its own clips, and compares every bone with Unity playing the same clips on the same character.

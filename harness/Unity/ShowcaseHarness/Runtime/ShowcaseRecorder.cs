@@ -278,9 +278,12 @@ namespace ShowcaseHarness
             ffmpeg.BeginErrorReadLine();
             ffmpegInput = ffmpeg.StandardInput.BaseStream;
 
-            if (Transitions)
+            if (Transitions || BlendTrees)
             {
-                yield return RecordTransitions(em, skinning, rigEntity);
+                if (BlendTrees)
+                    yield return RecordBlendTrees(em, skinning, rigEntity);
+                else
+                    yield return RecordTransitions(em, skinning, rigEntity);
                 framesWriter.Close();
                 ffmpegInput.Close();
                 ffmpeg.WaitForExit();

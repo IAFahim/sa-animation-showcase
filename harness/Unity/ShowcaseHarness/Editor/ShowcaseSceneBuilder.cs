@@ -41,7 +41,8 @@ namespace ShowcaseHarness.Editor
             bool transitions = false,
             bool mirror = false,
             bool inPlace = false,
-            string clipsFolder = null)
+            string clipsFolder = null,
+            bool blendTrees = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -73,6 +74,24 @@ namespace ShowcaseHarness.Editor
                         .SelectMany(path => AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>())
                         .Where(clip => !clip.name.StartsWith("__preview", StringComparison.Ordinal)).ToList()
                 };
+            // Blend trees: the character keeps only an idle and eight looping walk directions, in heading order, so the
+            // recorder can drive the same set through a Unity blend tree and SA's blend.
+            string blendMissing = null;
+            if (blendTrees)
+            {
+                var picked = BlendTreeNames.Select(name => charGroup.Clips.FirstOrDefault(clip => clip != null && clip.name == name)).ToList();
+                var missing = BlendTreeNames.Where((name, i) => picked[i] == null).ToArray();
+                if (missing.Length > 0)
+                    blendMissing = "no clip named " + string.Join(", ", missing);
+                charGroup = new PackAnalyzer.CharacterGroup
+                {
+                    Name = charGroup.Name,
+                    AssetPath = charGroup.AssetPath,
+                    Prefab = charGroup.Prefab,
+                    ClipsFrom = charGroup.ClipsFrom,
+                    Clips = picked.Where(clip => clip != null).ToList()
+                };
+            }
             var main = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = new Color(0.55f, 0.62f, 0.72f, 1f);
@@ -119,7 +138,7 @@ namespace ShowcaseHarness.Editor
             var leftAnimator = leftInstance.GetComponentInChildren<Animator>(true);
             // Unity's cross-fade needs an Animator, and a pack can keep one only on its FBX (Dual Sword's prefab has
             // none). Generic clips play on a bare Animator by path.
-            if (leftAnimator == null && (transitions || inPlace))
+            if (leftAnimator == null && (transitions || inPlace || blendTrees))
                 leftAnimator = leftInstance.AddComponent<Animator>();
             if (leftAnimator != null)
             {
@@ -158,15 +177,15 @@ namespace ShowcaseHarness.Editor
             rig.SampleRate = 0f;
             // A transition run plays clips over time the way gameplay does: in place, with inertialized switches. An
             // in-place run bakes every clip in place against Unity's Animator with root motion off.
-            rig.InPlace = transitions || inPlace;
-            rig.Inertialize = transitions;
+            rig.InPlace = transitions || inPlace || blendTrees;
+            rig.Inertialize = transitions || blendTrees;
             rig.DiscoverClips = false;
             rig.Clips = new List<AnimationClip>(charGroup.Clips);
             rig.ClipOptions.Clear();
             // A clip played by a Foot IK state in the pack's controllers is baked with Unity's foot goals.
             var footIK = FootIKClips();
             foreach (var clip in charGroup.Clips.Where(footIK.Contains).Distinct())
-                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions || inPlace, ApplyFootIK = true });
+                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions || inPlace || blendTrees, ApplyFootIK = true });
             rig.Autoplay = charGroup.Clips.Count > 0 ? charGroup.Clips[0] : null;
             EditorUtility.SetDirty(rig);
 
@@ -264,6 +283,10 @@ namespace ShowcaseHarness.Editor
             rec.Transitions = transitions;
             rec.LeftController = transitions ? TransitionController(charGroup.Clips, footIK) : null;
             rec.InPlace = inPlace;
+            rec.BlendTrees = blendTrees && blendMissing == null;
+            rec.LeftBlendController = rec.BlendTrees ? BlendTreeController(charGroup.Clips) : null;
+            if (blendMissing != null)
+                errors.Add(blendMissing);
             rec.ClipRootMotion = inPlace ? charGroup.Clips.Select(RootMotionNote).ToArray() : Array.Empty<string>();
             rec.Mirror = mirror;
             rec.MirrorSource = mirrorSource;
@@ -287,6 +310,40 @@ namespace ShowcaseHarness.Editor
                 mirror_notes = mirrorNotes.ToArray(),
                 errors = errors.ToArray(),
             });
+        }
+
+        // The idle, then the looping walk for each heading clockwise from forward, as the Dual Sword pack names them.
+        static readonly string[] BlendTreeNames =
+        {
+            "Idle", "Walk_Loop_F_0", "Walk_Loop_F_R_45", "Walk_Loop_F_R_90", "Walk_Loop_B_R_45",
+            "Walk_Loop_B_180", "Walk_Loop_B_L_45", "Walk_Loop_F_L_90", "Walk_Loop_F_L_45"
+        };
+
+        // One state per heading set, each a 2D Simple Directional tree with the idle at the centre and each heading one
+        // unit out in its direction: b8 has all eight, b4 forward, right, back and left, b2 forward and back.
+        static RuntimeAnimatorController BlendTreeController(IReadOnlyList<AnimationClip> clips)
+        {
+            var path = GeneratedDir + "/BlendTreeController.controller";
+            AssetDatabase.DeleteAsset(path);
+            var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(path);
+            controller.AddParameter("x", AnimatorControllerParameterType.Float);
+            controller.AddParameter("y", AnimatorControllerParameterType.Float);
+            foreach (var set in new[] { 8, 4, 2 })
+            {
+                var state = controller.CreateBlendTreeInController("b" + set, out var tree, 0);
+                tree.blendType = UnityEditor.Animations.BlendTreeType.SimpleDirectional2D;
+                tree.blendParameter = "x";
+                tree.blendParameterY = "y";
+                tree.useAutomaticThresholds = false;
+                tree.AddChild(clips[0], Vector2.zero);
+                for (var heading = 0; heading < 8; heading += 8 / set)
+                {
+                    var angle = heading * Mathf.PI / 4f;
+                    tree.AddChild(clips[1 + heading], new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)));
+                }
+            }
+            AssetDatabase.SaveAssets();
+            return controller;
         }
 
         // One state per clip, named by index, so the recorder can cross-fade with Unity's own Animator.

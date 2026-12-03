@@ -169,7 +169,7 @@ def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
 
 def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
                 part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False, in_place: bool = False,
-                clips_folder: str = "") -> dict:
+                clips_folder: str = "", blend_trees: bool = False) -> dict:
     """Build one character's scene, play it, wait for the recorder to finish in part_dir, and return the build summary."""
     if part_dir.exists():
         shutil.rmtree(part_dir)
@@ -180,7 +180,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
         f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
         f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
         f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()}, {str(in_place).lower()}, "
-        f"{json.dumps(clips_folder) if clips_folder else 'null'});"
+        f"{json.dumps(clips_folder) if clips_folder else 'null'}, {str(blend_trees).lower()});"
     )
     build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
     print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
@@ -237,6 +237,35 @@ def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> 
                   f"jump cut {s['cut_jump_cm']:.2f} unity {s['unity_peak_cm']:.2f} sa {s['sa_peak_cm']:.2f} ({s.get('sa_peak_bone', '').split('/')[-1]}) "
                   f"own {s['normal_peak_cm']:.2f} cm | accel cut {s['cut_accel_cm']:.2f} unity {s['unity_peak_accel_cm']:.2f} "
                   f"sa {s['sa_peak_accel_cm']:.2f} own {s['normal_peak_accel_cm']:.2f} cm", flush=True)
+
+
+def record_blend_trees(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> None:
+    """Play an idle and eight looping walk directions through Unity 2D Simple Directional blend trees (8, 4 and 2
+    directions) and through SA's directional blend, while the velocity sweeps full turns at three speeds.
+
+    Unity's tree is set to SA's cycle phase each frame, so the bone error is the weights and the pose blending alone.
+    Each segment prints the largest and median bone error and the largest one-frame bone move on each side.
+    """
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    if not skip_unpack:
+        unpack_pack(pkg_id, slug)
+    out_root = REC_DIR / pkg_id / "blend-trees"
+    if out_root.exists():
+        shutil.rmtree(out_root)
+    for ch in inspect_pack(pkg_id, slug, name)["characters"]:
+        ci, clip_count = int(ch["index"]), int(ch["clip_count"])
+        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
+        try:
+            record_part(pkg_id, slug, name, ci, 0, 8, part_dir, blend_trees=True)
+        except RuntimeError as error:
+            print(f"[blend] {part_dir.name}: skipped, {error}", flush=True)
+            continue
+        data = json.loads((part_dir / "blend.json").read_text(encoding="utf-8"))
+        for s in data["segments"]:
+            print(f"[blend] {part_dir.name} {s['set']}, {s['segment']}: max {s['max_pos_cm']:.3f} cm "
+                  f"median {s['median_pos_cm']:.3f} cm ({s['worst_bone'].split('/')[-1]} at frame {s['worst_frame']}) | "
+                  f"largest one-frame move unity {s['unity_jump_cm']:.2f} sa {s['sa_jump_cm']:.2f} cm", flush=True)
 
 
 def record_mirror(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int) -> None:
@@ -540,6 +569,8 @@ def main() -> None:
                       help="record clips with SA's Mirror against Unity's plain pose reflected left to right, instead of plain")
     mode.add_argument("--in-place", action="store_true",
                       help="record clips with root motion off: SA in place against Unity's Animator with Apply Root Motion off")
+    mode.add_argument("--blend-trees", action="store_true",
+                      help="compare SA's directional blend with Unity 8, 4 and 2 direction blend trees")
     mode.add_argument("--retarget-clips", metavar="ASSETS_FOLDER",
                       help="play every clip in this Assets/ folder on each character instead of its own clips")
     ap.add_argument("--skip-unpack", action="store_true")
@@ -554,6 +585,8 @@ def main() -> None:
         record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack)
     elif args.mirror:
         record_mirror(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
+    elif args.blend_trees:
+        record_blend_trees(args.pkg_id, args.slug, args.name, args.skip_unpack)
     elif args.retarget_clips:
         record_retarget(args.pkg_id, args.slug, args.name, args.retarget_clips, args.max_clips)
     elif args.in_place:
