@@ -168,7 +168,7 @@ def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
 
 
 def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
-                part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False) -> dict:
+                part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False, in_place: bool = False) -> dict:
     """Build one character's scene, play it, wait for the recorder to finish in part_dir, and return the build summary."""
     if part_dir.exists():
         shutil.rmtree(part_dir)
@@ -178,7 +178,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
     build_code = (
         f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
         f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
-        f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()});"
+        f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()}, {str(in_place).lower()});"
     )
     build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
     print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
@@ -271,6 +271,33 @@ def record_mirror(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clip
         for c in clips:
             print(f"[mirror]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
                   f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm worst {c.get('worst_bone')}", flush=True)
+
+
+def record_in_place(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int) -> None:
+    """Play each character's first max_clips clips with root motion off: SA bakes them in place, Unity's Animator
+    plays them with Apply Root Motion off. SA is compared with Unity's pose less the hips' horizontal travel, and its
+    own hips must stay within 1 cm. Each clip is printed with what Unity does with its root motion, since a clip
+    whose travel is baked into the pose keeps travelling in Unity. Parts land in <rec>/<pack>/in-place.
+    """
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    if not skip_unpack:
+        unpack_pack(pkg_id, slug)
+    out_root = REC_DIR / pkg_id / "in-place"
+    if out_root.exists():
+        shutil.rmtree(out_root)
+    for ch in inspect_pack(pkg_id, slug, name)["characters"]:
+        ci, clip_count = int(ch["index"]), int(ch["clip_count"])
+        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
+        record_part(pkg_id, slug, name, ci, 0, min(clip_count, max_clips) - 1, part_dir, in_place=True)
+        report_path = part_dir / "report.json"
+        clips = json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
+        passed = sum(1 for c in clips if c.get("status") == "PASS")
+        print(f"[in-place] {part_dir.name}: {passed}/{len(clips)} PASS", flush=True)
+        for c in clips:
+            print(f"[in-place]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
+                  f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm | hips travel unity {float(c.get('unity_hips_travel_cm', 0.0)):.1f} "
+                  f"sa {float(c.get('sa_hips_travel_cm', 0.0)):.3f}cm height gap {float(c.get('max_height_gap_cm', 0.0)):.1f}cm | {c.get('root_motion')} | worst {str(c.get('worst_bone')).split('/')[-1]}", flush=True)
 
 
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
@@ -486,6 +513,8 @@ def main() -> None:
                       help="record clip switches (Unity cross-fade beside SA inertialization) instead of parity")
     mode.add_argument("--mirror", action="store_true",
                       help="record clips with SA's Mirror against Unity's plain pose reflected left to right, instead of plain")
+    mode.add_argument("--in-place", action="store_true",
+                      help="record clips with root motion off: SA in place against Unity's Animator with Apply Root Motion off")
     ap.add_argument("--skip-unpack", action="store_true")
     ap.add_argument("--max-clips", type=int, default=80)
     ap.add_argument("--resume", action="store_true",
@@ -498,6 +527,8 @@ def main() -> None:
         record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack)
     elif args.mirror:
         record_mirror(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
+    elif args.in_place:
+        record_in_place(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
     else:
         result = record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
         if result.get("no_animations"):

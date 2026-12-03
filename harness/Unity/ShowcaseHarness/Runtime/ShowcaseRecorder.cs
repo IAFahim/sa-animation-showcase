@@ -54,6 +54,10 @@ namespace ShowcaseHarness
         // reflection: on Neophyte's stab a Mirror-ticked state spreads arms the plain pose holds down (7000.0.0a21),
         // and a clip copy with its Mirror setting is ignored by SampleAnimation.
         public bool Mirror;
+        // In place: SA bakes every clip in place; Unity's Animator plays each clip through a playable with Apply Root
+        // Motion off. ClipRootMotion says, per clip, which parts of the root's motion Unity drops.
+        public bool InPlace;
+        public string[] ClipRootMotion = Array.Empty<string>();
         public int[] MirrorSource = Array.Empty<int>();
         quaternion[] leftRestModel;
         int[] leftParent;
@@ -104,6 +108,10 @@ namespace ShowcaseHarness
             public float mean_bone_rot_deg;
             public float mean_bone_pos_cm;
             public string worst_bone;
+            public string root_motion;
+            public float unity_hips_travel_cm;
+            public float sa_hips_travel_cm;
+            public float max_height_gap_cm;
             public float mean_pixel_mad;
             public string status;
         }
@@ -188,7 +196,7 @@ namespace ShowcaseHarness
                 mirrorRot = new quaternion[leftBones.Length];
             }
 
-            if (LeftAnimator != null && !Transitions)
+            if (LeftAnimator != null && !Transitions && !InPlace)
             {
                 LeftAnimator.runtimeAnimatorController = null;
                 LeftAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -319,7 +327,10 @@ namespace ShowcaseHarness
                 float duration = Mathf.Max(0.1f, clip.length);
                 int loops = duration < 1.0f ? 2 : 1;
                 int clipFrames = Mathf.Clamp(Mathf.RoundToInt(duration * loops * Fps), 6, 1200);
-                var footGoals = c < ClipFootIK.Length && ClipFootIK[c] ? FootGoals.Create(LeftRoot.transform, LeftAnimator, clip) : null;
+                bool clipFootIK = c < ClipFootIK.Length && ClipFootIK[c];
+                var footGoals = clipFootIK && !InPlace ? FootGoals.Create(LeftRoot.transform, LeftAnimator, clip) : null;
+                var inPlacePlayback = InPlace ? InPlacePlayback.Create(LeftRoot.transform, LeftAnimator, clip, clipFootIK) : null;
+                var travels = inPlacePlayback != null ? Travels(inPlacePlayback, clip) : null;
 
                 float maxRot = 0f;
                 float maxPos = 0f;
@@ -327,6 +338,12 @@ namespace ShowcaseHarness
                 double sumPos = 0;
                 long sampleCount = 0;
                 string worstBone = BonePaths.Length > 0 ? BonePaths[0] : "";
+                bool failureSaved = false;
+                float3 leftHipsStart = 0f;
+                float3 rightHipsStart = 0f;
+                float unityTravel = 0f;
+                float saTravel = 0f;
+                float maxHeightGap = 0f;
                 double madSum = 0;
                 int madCount = 0;
 
@@ -342,10 +359,18 @@ namespace ShowcaseHarness
                     // past clip.length, so the phase is taken against the clip's own length.
                     float phase = clip.length > 0f ? Mathf.Clamp01(clipSec / clip.length) : 0f;
 
-                    footGoals?.Evaluate(clipSec);
-                    RestoreLeftRestPose();
-                    clip.SampleAnimation(leftSampleTarget, clipSec);
-                    footGoals?.Apply();
+                    if (inPlacePlayback != null)
+                    {
+                        RestoreLeftRestPose();
+                        inPlacePlayback.Evaluate(clipSec);
+                    }
+                    else
+                    {
+                        footGoals?.Evaluate(clipSec);
+                        RestoreLeftRestPose();
+                        clip.SampleAnimation(leftSampleTarget, clipSec);
+                        footGoals?.Apply();
+                    }
 
                     var clipBuffer = em.GetBuffer<ClipAsset>(rigEntity);
                     var clipId = Names.ClipAt(clipBuffer.AsNativeArray().AsReadOnlySpan(), c);
@@ -368,6 +393,7 @@ namespace ShowcaseHarness
                     int poseBase = PoseBaseOf(skinning, rigEntity);
                     float frameMaxRot = 0f;
                     float frameMaxPos = 0f;
+                    int frameWorst = -1;
                     Vector3 rightFocusOffset = Vector3.zero;
                     if (poseBase >= 0 && PoseBufferOf(skinning) != null && poseBase + boneCount <= PoseBufferOf(skinning).count)
                     {
@@ -379,16 +405,34 @@ namespace ShowcaseHarness
                         }
                         if (Mirror && leftBones != null)
                             ReflectLeftPose();
+                        // In place, SA's pose is Unity's with every bone the clip moves, and everything under it, moved
+                        // back by the hips' horizontal travel since the clip's first frame, whether Unity dropped that
+                        // travel or kept it baked into the pose. Bones the clip leaves still stay where Unity has them.
+                        float3 inPlaceShift = 0f;
+                        if (InPlace && leftBones != null && FocusBoneIndex < leftBones.Length && leftBones[FocusBoneIndex] != null)
+                        {
+                            float3 leftHips = (float3)leftBones[FocusBoneIndex].position - (float3)LeftOrigin;
+                            float3 rightHips = gpuPoseArr[FocusBoneIndex].c3.xyz;
+                            if (f == 0)
+                            {
+                                leftHipsStart = leftHips;
+                                rightHipsStart = rightHips;
+                            }
+                            inPlaceShift = new float3(leftHips.x - leftHipsStart.x, 0f, leftHips.z - leftHipsStart.z);
+                            unityTravel = math.max(unityTravel, math.length(inPlaceShift) * 100f);
+                            saTravel = math.max(saTravel, math.length((rightHips - rightHipsStart).xz) * 100f);
+                        }
                         for (int b = 0; b < boneCount; b++)
                         {
                             if (leftBones == null || b >= leftBones.Length || leftBones[b] == null)
                                 continue;
                             float4x4 leftModel = Mirror ? new float4x4(mirrorRot[b], mirrorPos[b]) : (float4x4)leftBones[b].localToWorldMatrix;
-                            float3 leftPos = Mirror ? mirrorPos[b] : leftModel.c3.xyz - (float3)LeftOrigin;
+                            float3 leftPos = Mirror ? mirrorPos[b] : leftModel.c3.xyz - (float3)LeftOrigin - (travels != null && travels[b] ? inPlaceShift : 0f);
                             quaternion leftRot = Mirror ? mirrorRot[b] : OrthonormalRotation(leftModel);
                             float4x4 rightModel = gpuPoseArr[b];
                             float3 rightPos = rightModel.c3.xyz;
                             float posCm = math.distance(leftPos, rightPos) * 100f;
+                            maxHeightGap = math.max(maxHeightGap, math.abs(leftPos.y - rightPos.y) * 100f);
                             quaternion rightRot = OrthonormalRotation(rightModel);
                             // acos of a dot near 1 bottoms out near 0.09 degrees in float; atan2 of the relative rotation resolves smaller errors.
                             float4 relative = math.mul(math.conjugate(leftRot), rightRot).value;
@@ -403,7 +447,7 @@ namespace ShowcaseHarness
                             sumPos += posCm;
                             sampleCount++;
 
-                            if (rotDeg > frameMaxRot) frameMaxRot = rotDeg;
+                            if (rotDeg > frameMaxRot) { frameMaxRot = rotDeg; frameWorst = b; }
                             if (posCm > frameMaxPos) frameMaxPos = posCm;
                             if (rotDeg > maxRot) { maxRot = rotDeg; if (rotDeg >= maxPos) worstBone = BonePaths[b]; }
                             if (posCm > maxPos) { maxPos = posCm; if (posCm > maxRot) worstBone = BonePaths[b]; }
@@ -415,6 +459,12 @@ namespace ShowcaseHarness
                     WriteFrame();
 
                     float mad = ComputeHalfFrameMad(rgbaScratch, Width, Height);
+                    // The first frame of a clip past the pass limits is kept as a picture, to show what differs.
+                    if (!failureSaved && (frameMaxRot > 1.0f || frameMaxPos > 1.0f))
+                    {
+                        failureSaved = true;
+                        File.WriteAllBytes(Path.Combine(samplesDir, $"fail_c{c:D3}_f{f:D4}.png"), EncodeFlippedPng(rgbaScratch, Width, Height));
+                    }
                     if (f == clipFrames / 2)
                     {
                         madSum += mad;
@@ -428,17 +478,18 @@ namespace ShowcaseHarness
 
                     framesWriter.WriteLine(string.Format(
                         CultureInfo.InvariantCulture,
-                        "{{\"frame\":{0},\"clip_index\":{1},\"clip\":\"{2}\",\"clip_frame\":{3},\"clip_frames\":{4},\"time\":{5:F4},\"max_rot\":{6:F3},\"max_pos\":{7:F3},\"mad\":{8:F4}}}",
-                        totalRecordedFrames, c, EscapeJson(clipLabel), f, clipFrames, clipSec, frameMaxRot, frameMaxPos, mad));
+                        "{{\"frame\":{0},\"clip_index\":{1},\"clip\":\"{2}\",\"clip_frame\":{3},\"clip_frames\":{4},\"time\":{5:F4},\"max_rot\":{6:F3},\"max_pos\":{7:F3},\"mad\":{8:F4},\"worst_rot_bone\":\"{9}\"}}",
+                        totalRecordedFrames, c, EscapeJson(clipLabel), f, clipFrames, clipSec, frameMaxRot, frameMaxPos, mad,
+                        frameWorst >= 0 && frameWorst < BonePaths.Length ? EscapeJson(BonePaths[frameWorst]) : ""));
                     totalRecordedFrames++;
                 }
 
-                bool pass = maxRot <= 1.0f && maxPos <= 1.0f;
+                bool pass = maxRot <= 1.0f && maxPos <= 1.0f && saTravel <= 1.0f;
                 report.clips.Add(new ClipParityReport
                 {
                     character = CharacterName,
                     clip = clipLabel,
-                    foot_ik = footGoals != null,
+                    foot_ik = footGoals != null || (inPlacePlayback != null && clipFootIK),
                     duration_sec = duration,
                     frame_count = clipFrames,
                     extra_bone_count = ExtraBoneCount,
@@ -448,10 +499,15 @@ namespace ShowcaseHarness
                     mean_bone_rot_deg = sampleCount > 0 ? (float)(sumRot / sampleCount) : 0f,
                     mean_bone_pos_cm = sampleCount > 0 ? (float)(sumPos / sampleCount) : 0f,
                     worst_bone = worstBone,
+                    root_motion = c < ClipRootMotion.Length ? ClipRootMotion[c] : "",
+                    unity_hips_travel_cm = unityTravel,
+                    sa_hips_travel_cm = saTravel,
+                    max_height_gap_cm = maxHeightGap,
                     mean_pixel_mad = madCount > 0 ? (float)(madSum / madCount) : 0f,
                     status = pass ? "PASS" : "FAIL",
                 });
                 footGoals?.Dispose();
+                inPlacePlayback?.Dispose();
             }
 
             report.total_frames = totalRecordedFrames;
@@ -496,6 +552,40 @@ namespace ShowcaseHarness
                 NativeArray<byte>.Copy(rawR, y * halfRow, rgbaScratch, y * fullRow + halfRow, halfRow);
             }
             ffmpegInput.Write(rgbaScratch, 0, rgbaScratch.Length);
+        }
+
+        // Which of Unity's bones the clip moves, or hang under one it moves, judged over the clip with SA's own
+        // threshold for a bone that moves (ClipCompatibility.Differs).
+        bool[] Travels(InPlacePlayback playback, AnimationClip clip)
+        {
+            const int samples = 60;
+            int count = leftBones.Length;
+            var firstPosition = new Vector3[count];
+            var firstRotation = new Quaternion[count];
+            var moving = new bool[count];
+            for (int s = 0; s <= samples; s++)
+            {
+                RestoreLeftRestPose();
+                playback.Evaluate(clip.length * s / samples);
+                for (int b = 0; b < count; b++)
+                {
+                    if (leftBones[b] == null)
+                        continue;
+                    leftBones[b].GetLocalPositionAndRotation(out var position, out var rotation);
+                    if (s == 0)
+                    {
+                        firstPosition[b] = position;
+                        firstRotation[b] = rotation;
+                    }
+                    else if (!moving[b])
+                        moving[b] = Mathf.Abs(Quaternion.Dot(rotation, firstRotation[b])) < 0.999999f || (position - firstPosition[b]).sqrMagnitude > 1e-8f;
+                }
+            }
+            var travels = new bool[count];
+            for (int b = 0; b < count; b++)
+                for (int m = 0; m < count && !travels[b]; m++)
+                    travels[b] = moving[m] && leftBones[b] != null && leftBones[m] != null && leftBones[b].IsChildOf(leftBones[m]);
+            return travels;
         }
 
         void RestoreLeftRestPose()

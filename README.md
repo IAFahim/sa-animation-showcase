@@ -47,6 +47,20 @@ The partners come from SA's own table, so a wrong pairing would match itself. Th
 
 Unity's own Humanoid mirror (an Animator state with **Mirror** ticked) is not this reflection. On Neophyte (7000.0.0a21) SA's mirror missed that state by 155° to 180° and 139 to 233 cm on all 3 clips: the mirrored state spreads arms that the plain stab holds low. The same Animator states with Mirror unticked look the same as the plain recording frame by frame (checked by eye, not measured). This was measured on Neophyte only. A clip copy with its mirror setting on is ignored by `SampleAnimation`, and a clip playable mirrors only the root.
 
+## In place (root motion off)
+
+SA's **In place** tick takes a clip's horizontal travel out when it bakes, so a clip with root motion baked into it plays on the spot. `harness/tools/run_pack.py --in-place` bakes each character's clips in place and plays the same clips on Unity's side through a playable with **Apply Root Motion** off. Unity's pose is then moved back by Unity's own hips travel since the clip's first frame (every bone Unity's playback moves, and everything under it), and each bone is compared with SA's. A clip passes when every bone is within 1° and 1 cm and SA's hips travel at most 1 cm.
+
+| Pack | Character | Clips | Passed | Largest bone error | Unity's hips travel, which SA takes out |
+|---|---|---|---|---|---|
+| 165785 Human Melee Animations FREE | HumanF, HumanM (Humanoid) | 94 (48 + 46) | 94 | 0.114° / 0.280 cm | up to 43.1 cm |
+| vex-dual-sword-animation-pack | 9CG Dual Sword, Generic | 30 | 30 | 0.001° / 0.002 cm | up to 685 cm |
+| vex-dual-sword-animation-pack | 9CG Dual Sword, Humanoid | 30 | 24 | 0.002° / 0.001 cm on the 24 | up to 34.9 cm |
+
+SA's hips move 0.000 cm on every clip; Unity's are not pinned. With root motion off Unity drops the root's motion (for a Humanoid, the body's centre of mass), so its hips still sway around it, up to 34.9 cm on Dual Sword's Humanoid attacks. The comparison takes Unity's hips motion out before comparing, and each camera follows its own character's hips, so neither the numbers nor the video show that difference, and whether pinned hips or Unity's sway looks better on a lunge has not been judged. The 6 Humanoid clips that fail are imported with **Bake Into Pose Y** off, and they differ from Unity only in height, by up to 71 cm: with root motion off Unity keeps the character on the ground through a jump attack, while SA takes out only horizontal travel and keeps the jump. Human Melee's `[RM]` clips are imported with travel not baked into the pose, so Unity already drops it (0.3 cm left); on its other clips the step forward is baked in and Unity keeps it. Clips that turn the character were not checked on their own.
+
+This check found an SA bug, fixed in com.sa.unity `b7393de`: SA used to move the skeleton's top bones back, and on a Humanoid Unity puts the travel in the hips, so Kevin Iglesias' `Rig`, `B-root` and `B-spineProxy` slid back by the whole stride while the body stood still (2.27 m per `Run01_Forward [RM]` loop). The frames looked the same because nothing on those bones is skinned; only the per-bone comparison showed it. SA now moves back the hips, the moving bones above them, and helper bones that follow a body part (the Dual Sword rig's `ik_foot_*` and `ik_hand_gun` targets). SA decides that from its own baked poses, and the harness from Unity's playback, so the two do not share a rule. These recordings are local checks; no release carries them.
+
 ## Clip switches
 
 `harness/tools/run_pack.py --transitions` plays each character through up to eight clips with 0.3 s switches. Unity cross-fades with its Animator; SA switches with GPU inertialization. Each switch reports the largest one-frame bone move (from the hips) and the largest acceleration for a hard cut, Unity, SA and the clips' own motion nearby. A switch passes when SA's numbers are no more than the larger of Unity's and the clips' own.

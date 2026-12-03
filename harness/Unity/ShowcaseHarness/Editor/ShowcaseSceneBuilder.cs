@@ -39,7 +39,8 @@ namespace ShowcaseHarness.Editor
             int clipEnd = -1,
             string outputDir = "/tmp/sa-rec",
             bool transitions = false,
-            bool mirror = false)
+            bool mirror = false,
+            bool inPlace = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -103,7 +104,7 @@ namespace ShowcaseHarness.Editor
             var leftAnimator = leftInstance.GetComponentInChildren<Animator>(true);
             // Unity's cross-fade needs an Animator, and a pack can keep one only on its FBX (Dual Sword's prefab has
             // none). Generic clips play on a bare Animator by path.
-            if (leftAnimator == null && transitions)
+            if (leftAnimator == null && (transitions || inPlace))
                 leftAnimator = leftInstance.AddComponent<Animator>();
             if (leftAnimator != null)
             {
@@ -140,8 +141,9 @@ namespace ShowcaseHarness.Editor
             var rig = CharacterSetup.Configure(rightInstance);
             rig.Engine = Engine.Gpu;
             rig.SampleRate = 0f;
-            // A transition run plays clips over time the way gameplay does: in place, with inertialized switches.
-            rig.InPlace = transitions;
+            // A transition run plays clips over time the way gameplay does: in place, with inertialized switches. An
+            // in-place run bakes every clip in place against Unity's Animator with root motion off.
+            rig.InPlace = transitions || inPlace;
             rig.Inertialize = transitions;
             rig.DiscoverClips = false;
             rig.Clips = new List<AnimationClip>(charGroup.Clips);
@@ -149,7 +151,7 @@ namespace ShowcaseHarness.Editor
             // A clip played by a Foot IK state in the pack's controllers is baked with Unity's foot goals.
             var footIK = FootIKClips();
             foreach (var clip in charGroup.Clips.Where(footIK.Contains).Distinct())
-                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions, ApplyFootIK = true });
+                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions || inPlace, ApplyFootIK = true });
             rig.Autoplay = charGroup.Clips.Count > 0 ? charGroup.Clips[0] : null;
             EditorUtility.SetDirty(rig);
 
@@ -246,6 +248,8 @@ namespace ShowcaseHarness.Editor
             rec.ClipFootIK = charGroup.Clips.Select(c => c != null && footIK.Contains(c)).ToArray();
             rec.Transitions = transitions;
             rec.LeftController = transitions ? TransitionController(charGroup.Clips, footIK) : null;
+            rec.InPlace = inPlace;
+            rec.ClipRootMotion = inPlace ? charGroup.Clips.Select(RootMotionNote).ToArray() : Array.Empty<string>();
             rec.Mirror = mirror;
             rec.MirrorSource = mirrorSource;
 
@@ -315,6 +319,20 @@ namespace ShowcaseHarness.Editor
                     unmatched++;
             }
             return table.Select(m => m.Source).ToArray();
+        }
+
+        // What Unity does with a clip's root motion when the Animator's Apply Root Motion is off: a Humanoid clip, or a
+        // Generic clip whose model names a root node, drops each part of the root's motion that is not baked into the
+        // pose; any other Generic clip has no root motion to drop.
+        static string RootMotionNote(AnimationClip clip)
+        {
+            if (clip == null)
+                return "";
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            string Part(bool baked) => baked ? "kept" : "dropped";
+            if (!clip.isHumanMotion && !clip.hasGenericRootTransform)
+                return "Generic, no root node: Unity keeps all travel";
+            return (clip.isHumanMotion ? "Humanoid" : "Generic root node") + $": travel {Part(settings.loopBlendPositionXZ)}, turn {Part(settings.loopBlendOrientation)}, height {Part(settings.loopBlendPositionY)}";
         }
 
         // Clips that some state in the pack's controllers plays with Foot IK ticked.
