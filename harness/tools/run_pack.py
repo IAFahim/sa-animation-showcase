@@ -169,7 +169,7 @@ def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
 
 def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
                 part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False, in_place: bool = False,
-                clips_folder: str = "", blend_trees: bool = False) -> dict:
+                clips_folder: str = "", blend_trees: bool = False, sa_blend_seconds: float = 0.0) -> dict:
     """Build one character's scene, play it, wait for the recorder to finish in part_dir, and return the build summary."""
     if part_dir.exists():
         shutil.rmtree(part_dir)
@@ -180,7 +180,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
         f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
         f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
         f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()}, {str(in_place).lower()}, "
-        f"{json.dumps(clips_folder) if clips_folder else 'null'}, {str(blend_trees).lower()});"
+        f"{json.dumps(clips_folder) if clips_folder else 'null'}, {str(blend_trees).lower()}, {sa_blend_seconds:.4f}f);"
     )
     build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
     print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
@@ -210,7 +210,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
     return build_info
 
 
-def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> None:
+def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool, sa_blend_seconds: float = 0.0) -> None:
     """Play each character through a schedule of clip switches: Unity cross-fades, SA inertializes.
 
     Every switch is printed with the largest frame-to-frame bone jump of a hard cut, Unity and SA
@@ -220,7 +220,7 @@ def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> 
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
     if not skip_unpack:
         unpack_pack(pkg_id, slug)
-    out_root = REC_DIR / pkg_id / "transitions"
+    out_root = REC_DIR / pkg_id / ("transitions" if sa_blend_seconds <= 0 else f"transitions-sa{sa_blend_seconds:.3f}")
     if out_root.exists():
         shutil.rmtree(out_root)
     for ch in inspect_pack(pkg_id, slug, name)["characters"]:
@@ -228,9 +228,9 @@ def record_transitions(pkg_id: str, slug: str, name: str, skip_unpack: bool) -> 
         if clip_count < 2:
             continue
         part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
-        record_part(pkg_id, slug, name, ci, 0, clip_count - 1, part_dir, transitions=True)
+        record_part(pkg_id, slug, name, ci, 0, clip_count - 1, part_dir, transitions=True, sa_blend_seconds=sa_blend_seconds)
         data = json.loads((part_dir / "transitions.json").read_text(encoding="utf-8"))
-        print(f"[transitions] {part_dir.name}: {len(data['switches'])} switches, "
+        print(f"[transitions] {part_dir.name}: unity blend {data['blend_seconds']} s, sa blend {data['sa_blend_seconds']} s, {len(data['switches'])} switches, "
               f"settled offset {data['settled_offset_cm']:.4f} cm", flush=True)
         for s in data["switches"]:
             print(f"[transitions]   {s['from']} -> {s['to']}{' (interrupts)' if s['interrupts_blend'] else ''}: "
@@ -574,6 +574,8 @@ def main() -> None:
     mode.add_argument("--retarget-clips", metavar="ASSETS_FOLDER",
                       help="play every clip in this Assets/ folder on each character instead of its own clips")
     ap.add_argument("--skip-unpack", action="store_true")
+    ap.add_argument("--sa-blend-seconds", type=float, default=0.0,
+                    help="with --transitions: SA's blend length; Unity keeps 0.3 s (default: the same as Unity's)")
     ap.add_argument("--max-clips", type=int, default=80)
     ap.add_argument("--resume", action="store_true",
                     help="keep parts an earlier run finished recording; record only the rest")
@@ -582,7 +584,7 @@ def main() -> None:
     if args.publish_only:
         publish_only(args.pkg_id, args.slug, args.name)
     elif args.transitions:
-        record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack)
+        record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack, args.sa_blend_seconds)
     elif args.mirror:
         record_mirror(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
     elif args.blend_trees:

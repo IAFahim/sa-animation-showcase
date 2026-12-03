@@ -19,6 +19,8 @@ namespace ShowcaseHarness
     {
         public bool Transitions;
         public float TransitionSeconds = 0.3f;
+        // SA's own blend length; 0 means the same as Unity's. Lets a run ask which SA length matches a cross-fade.
+        public float SaTransitionSeconds;
         public RuntimeAnimatorController LeftController;
 
         [Serializable]
@@ -55,6 +57,7 @@ namespace ShowcaseHarness
             public string character_name;
             public int fps;
             public float blend_seconds;
+            public float sa_blend_seconds;
             public int total_frames;
             public int bone_count;
             public float settled_offset_cm;
@@ -111,6 +114,8 @@ namespace ShowcaseHarness
             }
             int frames = end + Mathf.RoundToInt(0.5f * Fps);
             int blendFrames = Mathf.CeilToInt(TransitionSeconds * Fps);
+            float saSeconds = SaTransitionSeconds > 0f ? SaTransitionSeconds : TransitionSeconds;
+            int saBlendFrames = Mathf.CeilToInt(saSeconds * Fps);
 
             int bones = em.GetComponentData<Rig>(rigEntity).Value.Value.Bones.Length;
             var unity = new float3[frames, bones];
@@ -123,7 +128,7 @@ namespace ShowcaseHarness
             var report = new TransitionReport
             {
                 pkg_id = PackId, slug = PackSlug, name = PackName, character_name = CharacterName,
-                fps = Fps, blend_seconds = TransitionSeconds, total_frames = frames, bone_count = bones,
+                fps = Fps, blend_seconds = TransitionSeconds, sa_blend_seconds = saSeconds, total_frames = frames, bone_count = bones,
             };
 
             int next = 0;
@@ -137,11 +142,12 @@ namespace ShowcaseHarness
                         LeftAnimator.Play("c" + clip, 0, 0f);
                     else
                         LeftAnimator.CrossFadeInFixedTime("c" + clip, seconds, 0, 0f);
+                    float sa = next == 0 ? 0f : saSeconds;
                     var states = em.GetBuffer<ClipState>(rigEntity);
                     var intents = em.GetBuffer<TransitionIntent>(rigEntity);
                     var id = Names.ClipAt(em.GetBuffer<ClipAsset>(rigEntity).AsNativeArray().AsReadOnlySpan(), clip);
                     var options = PlayOptions.Default.WithWrap(Clips[clip].isLooping ? Wrap.Loop : Wrap.Clamp);
-                    TransitionPlayback.Play(ref states, ref intents, (uint)(next + 1), id, seconds, options);
+                    TransitionPlayback.Play(ref states, ref intents, (uint)(next + 1), id, sa, options);
                     report.events.Add(new TransitionEvent { frame = f, clip = Label(clip) });
                     next++;
                 }
@@ -175,17 +181,18 @@ namespace ShowcaseHarness
             }
 
             // Frames from a switch until its blend has finished; a cut also shows in the acceleration one frame later.
-            bool Blending(int t)
+            bool Blending(int t) => Within(t, blendFrames);
+            bool Within(int t, int length)
             {
                 for (int e = 1; e < schedule.Count; e++)
-                    if (t >= schedule[e].frame && t <= schedule[e].frame + blendFrames + 1)
+                    if (t >= schedule[e].frame && t <= schedule[e].frame + length + 1)
                         return true;
                 return false;
             }
 
             float settled = 0f;
             for (int t = 0; t < frames; t++)
-                if (!Blending(t))
+                if (!Within(t, Mathf.Max(blendFrames, saBlendFrames)))
                     for (int b = 0; b < bones; b++)
                         settled = math.max(settled, math.distance(drawn[t, b], cut[t, b]) * 100f);
             report.settled_offset_cm = settled;
@@ -199,6 +206,7 @@ namespace ShowcaseHarness
             {
                 int t0 = schedule[e].frame;
                 int window = Mathf.Min(frames - 1, t0 + blendFrames + 1);
+                int saWindow = Mathf.Min(frames - 1, t0 + saBlendFrames + 1);
                 var row = new SwitchReport
                 {
                     frame = t0,
@@ -210,14 +218,17 @@ namespace ShowcaseHarness
                 {
                     row.cut_jump_cm = math.max(row.cut_jump_cm, Jump(cut, t, bones));
                     row.unity_peak_cm = math.max(row.unity_peak_cm, Jump(unity, t, bones));
+                    row.cut_accel_cm = math.max(row.cut_accel_cm, Accel(cut, t, bones));
+                    row.unity_peak_accel_cm = math.max(row.unity_peak_accel_cm, Accel(unity, t, bones));
+                }
+                for (int t = t0; t <= saWindow; t++)
+                {
                     float saJump = Jump(drawn, t, bones, out int saBone);
                     if (saJump > row.sa_peak_cm)
                     {
                         row.sa_peak_cm = saJump;
                         row.sa_peak_bone = saBone >= 0 && saBone < BonePaths.Length ? BonePaths[saBone] : "";
                     }
-                    row.cut_accel_cm = math.max(row.cut_accel_cm, Accel(cut, t, bones));
-                    row.unity_peak_accel_cm = math.max(row.unity_peak_accel_cm, Accel(unity, t, bones));
                     row.sa_peak_accel_cm = math.max(row.sa_peak_accel_cm, Accel(drawn, t, bones));
                 }
                 // The clips' own motion: the raw pose a short way either side of the switch, away from any switch.

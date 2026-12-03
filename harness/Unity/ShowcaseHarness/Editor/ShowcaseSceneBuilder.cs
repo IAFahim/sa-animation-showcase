@@ -42,7 +42,8 @@ namespace ShowcaseHarness.Editor
             bool mirror = false,
             bool inPlace = false,
             string clipsFolder = null,
-            bool blendTrees = false)
+            bool blendTrees = false,
+            float saBlendSeconds = 0f)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -281,6 +282,7 @@ namespace ShowcaseHarness.Editor
             rec.RightOrigin = rightOrigin;
             rec.ClipFootIK = charGroup.Clips.Select(c => c != null && footIK.Contains(c)).ToArray();
             rec.Transitions = transitions;
+            rec.SaTransitionSeconds = saBlendSeconds;
             rec.LeftController = transitions ? TransitionController(charGroup.Clips, footIK) : null;
             rec.InPlace = inPlace;
             rec.BlendTrees = blendTrees && blendMissing == null;
