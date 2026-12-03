@@ -168,7 +168,8 @@ def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
 
 
 def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
-                part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False, in_place: bool = False) -> dict:
+                part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False, in_place: bool = False,
+                clips_folder: str = "") -> dict:
     """Build one character's scene, play it, wait for the recorder to finish in part_dir, and return the build summary."""
     if part_dir.exists():
         shutil.rmtree(part_dir)
@@ -178,7 +179,8 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
     build_code = (
         f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
         f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
-        f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()}, {str(in_place).lower()});"
+        f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()}, {str(in_place).lower()}, "
+        f"{json.dumps(clips_folder) if clips_folder else 'null'});"
     )
     build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
     print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
@@ -298,6 +300,29 @@ def record_in_place(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_cl
             print(f"[in-place]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
                   f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm | hips travel unity {float(c.get('unity_hips_travel_cm', 0.0)):.1f} "
                   f"sa {float(c.get('sa_hips_travel_cm', 0.0)):.3f}cm height gap {float(c.get('max_height_gap_cm', 0.0)):.1f}cm | {c.get('root_motion')} | worst {str(c.get('worst_bone')).split('/')[-1]}", flush=True)
+
+
+def record_retarget(pkg_id: str, slug: str, name: str, clips_folder: str, max_clips: int) -> None:
+    """Play every clip in clips_folder (an Assets/ path, usually another pack's Humanoid clips) on each character of
+    the unpacked pack, SA against Unity playing the same clips on the same character. Parts land in
+    <rec>/<pack>/retarget. The pack must already be unpacked and the folder imported.
+    """
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    out_root = REC_DIR / pkg_id / "retarget"
+    if out_root.exists():
+        shutil.rmtree(out_root)
+    for ch in inspect_pack(pkg_id, slug, name)["characters"]:
+        ci = int(ch["index"])
+        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
+        record_part(pkg_id, slug, name, ci, 0, max_clips - 1, part_dir, clips_folder=clips_folder)
+        report_path = part_dir / "report.json"
+        clips = json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
+        passed = sum(1 for c in clips if c.get("status") == "PASS")
+        print(f"[retarget] {part_dir.name}: {passed}/{len(clips)} PASS", flush=True)
+        for c in clips:
+            print(f"[retarget]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
+                  f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm | worst {str(c.get('worst_bone')).split('/')[-1]}", flush=True)
 
 
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
@@ -515,6 +540,8 @@ def main() -> None:
                       help="record clips with SA's Mirror against Unity's plain pose reflected left to right, instead of plain")
     mode.add_argument("--in-place", action="store_true",
                       help="record clips with root motion off: SA in place against Unity's Animator with Apply Root Motion off")
+    mode.add_argument("--retarget-clips", metavar="ASSETS_FOLDER",
+                      help="play every clip in this Assets/ folder on each character instead of its own clips")
     ap.add_argument("--skip-unpack", action="store_true")
     ap.add_argument("--max-clips", type=int, default=80)
     ap.add_argument("--resume", action="store_true",
@@ -527,6 +554,8 @@ def main() -> None:
         record_transitions(args.pkg_id, args.slug, args.name, args.skip_unpack)
     elif args.mirror:
         record_mirror(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
+    elif args.retarget_clips:
+        record_retarget(args.pkg_id, args.slug, args.name, args.retarget_clips, args.max_clips)
     elif args.in_place:
         record_in_place(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
     else:

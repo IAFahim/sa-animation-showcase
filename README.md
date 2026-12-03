@@ -61,6 +61,16 @@ SA's hips move 0.000 cm on every clip; Unity's are not pinned. With root motion 
 
 This check found an SA bug, fixed in com.sa.unity `b7393de`: SA used to move the skeleton's top bones back, and on a Humanoid Unity puts the travel in the hips, so Kevin Iglesias' `Rig`, `B-root` and `B-spineProxy` slid back by the whole stride while the body stood still (2.27 m per `Run01_Forward [RM]` loop). The frames looked the same because nothing on those bones is skinned; only the per-bone comparison showed it. SA now moves back the hips, the moving bones above them, and helper bones that follow a body part (the Dual Sword rig's `ik_foot_*` and `ik_hand_gun` targets). SA decides that from its own baked poses, and the harness from Unity's playback, so the two do not share a rule. These recordings are local checks; no release carries them.
 
+## Retargeting
+
+A character can play clips made for a different skeleton. `harness/tools/run_pack.py --retarget-clips <Assets folder>` plays every clip in that folder on each character of the unpacked pack instead of its own clips, and compares every bone with Unity playing the same clips on the same character.
+
+| Clips | Played on | Clips per character | Passed | Largest bone error |
+|---|---|---|---|---|
+| 23 Dual Sword Humanoid clips (idle, combo attacks, jumps, runs, walks), made for the pack's UE-style skeleton (`pelvis`, `spine_01`, `Weapon_L`) | Human Melee Animations FREE's HumanF and HumanM, Kevin Iglesias rigs (`B-hips`, `B-spine`, other proportions) | 23 | 46 of 46 | 0.001° / 0.001 cm |
+
+SA bakes a Humanoid clip on each character through that character's Avatar, so it gets Unity's own retargeting. A bone with no counterpart on the new skeleton (the Dual Sword rig's `Weapon_L`) is left out, as Unity leaves it out, and the character keeps the props it holds. Generic clips play only on a skeleton with the same bone paths. Playing Kevin Iglesias clips on the Dual Sword skeleton (the other direction) was not measured. These recordings are local checks; no release carries them.
+
 ## Clip switches
 
 `harness/tools/run_pack.py --transitions` plays each character through up to eight clips with 0.3 s switches. Unity cross-fades with its Animator; SA switches with GPU inertialization. Each switch reports the largest one-frame bone move (from the hips) and the largest acceleration for a hard cut, Unity, SA and the clips' own motion nearby. A switch passes when SA's numbers are no more than the larger of Unity's and the clips' own.

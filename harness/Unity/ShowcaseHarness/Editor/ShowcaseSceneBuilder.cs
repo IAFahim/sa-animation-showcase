@@ -40,7 +40,8 @@ namespace ShowcaseHarness.Editor
             string outputDir = "/tmp/sa-rec",
             bool transitions = false,
             bool mirror = false,
-            bool inPlace = false)
+            bool inPlace = false,
+            string clipsFolder = null)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -58,6 +59,20 @@ namespace ShowcaseHarness.Editor
                 characterCount = analysis.Characters.Count;
                 upgradedMaterials = analysis.UpgradedMaterialCount;
             }
+            // Retargeting: the character plays every clip in another folder instead of its own, so clips made for a
+            // different skeleton are compared with Unity playing the same clips on this character.
+            if (!string.IsNullOrEmpty(clipsFolder))
+                charGroup = new PackAnalyzer.CharacterGroup
+                {
+                    Name = charGroup.Name,
+                    AssetPath = charGroup.AssetPath,
+                    Prefab = charGroup.Prefab,
+                    ClipsFrom = clipsFolder,
+                    Clips = AssetDatabase.FindAssets("t:AnimationClip", new[] { clipsFolder })
+                        .Select(AssetDatabase.GUIDToAssetPath).Distinct().OrderBy(path => path, StringComparer.Ordinal)
+                        .SelectMany(path => AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>())
+                        .Where(clip => !clip.name.StartsWith("__preview", StringComparison.Ordinal)).ToList()
+                };
             var main = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = new Color(0.55f, 0.62f, 0.72f, 1f);
