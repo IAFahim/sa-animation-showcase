@@ -331,24 +331,41 @@ def record_in_place(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_cl
                   f"sa {float(c.get('sa_hips_travel_cm', 0.0)):.3f}cm height gap {float(c.get('max_height_gap_cm', 0.0)):.1f}cm | {c.get('root_motion')} | worst {str(c.get('worst_bone')).split('/')[-1]}", flush=True)
 
 
+def folder_clip_count(clips_folder: str) -> int:
+    """How many clips BuildForCharacter finds in clips_folder, counted the way it collects them."""
+    code = (
+        "var paths = System.Linq.Enumerable.Distinct(System.Linq.Enumerable.Select("
+        f"UnityEditor.AssetDatabase.FindAssets(\"t:AnimationClip\", new[] {{ {json.dumps(clips_folder)} }}), UnityEditor.AssetDatabase.GUIDToAssetPath)); "
+        "var count = 0; foreach (var path in paths) foreach (var asset in UnityEditor.AssetDatabase.LoadAllAssetsAtPath(path)) "
+        "if (asset is UnityEngine.AnimationClip clip && !clip.name.StartsWith(\"__preview\", System.StringComparison.Ordinal)) count++; "
+        "return count.ToString();"
+    )
+    return int(json.loads(unity_eval(code, timeout=180, retries=10, sleep_sec=2.0).splitlines()[-1].strip()))
+
+
 def record_retarget(pkg_id: str, slug: str, name: str, clips_folder: str, max_clips: int) -> None:
-    """Play every clip in clips_folder (an Assets/ path, usually another pack's Humanoid clips) on each character of
-    the unpacked pack, SA against Unity playing the same clips on the same character. Parts land in
-    <rec>/<pack>/retarget. The pack must already be unpacked and the folder imported.
+    """Play every clip in clips_folder (an Assets/ or Packages/ path, usually another pack's Humanoid clips) on each
+    character of the unpacked pack, SA against Unity playing the same clips on the same character, max_clips per part.
+    Parts land in <rec>/<pack>/retarget. The pack must already be unpacked and the folder imported.
     """
     if not unity_is_alive():
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
     out_root = REC_DIR / pkg_id / "retarget"
     if out_root.exists():
         shutil.rmtree(out_root)
+    total = folder_clip_count(clips_folder)
+    chunks = split_chunks(total, max_clips)
+    print(f"[retarget] {total} clips in {clips_folder}, {len(chunks)} part(s) per character", flush=True)
     for ch in inspect_pack(pkg_id, slug, name)["characters"]:
         ci = int(ch["index"])
-        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
-        record_part(pkg_id, slug, name, ci, 0, max_clips - 1, part_dir, clips_folder=clips_folder)
-        report_path = part_dir / "report.json"
-        clips = json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
+        clips = []
+        for k, (start, end) in enumerate(chunks, 1):
+            part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}-part{k}"
+            record_part(pkg_id, slug, name, ci, start, end, part_dir, clips_folder=clips_folder)
+            report_path = part_dir / "report.json"
+            clips += json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
         passed = sum(1 for c in clips if c.get("status") == "PASS")
-        print(f"[retarget] {part_dir.name}: {passed}/{len(clips)} PASS", flush=True)
+        print(f"[retarget] char{ci}-{safe_name(str(ch['name']))}: {passed}/{len(clips)} PASS of {total}", flush=True)
         for c in clips:
             print(f"[retarget]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
                   f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm | worst {str(c.get('worst_bone')).split('/')[-1]}", flush=True)

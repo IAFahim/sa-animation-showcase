@@ -88,8 +88,9 @@ A character can play clips made for a different skeleton. `harness/tools/run_pac
 | Clips | Played on | Clips per character | Passed | Largest bone error |
 |---|---|---|---|---|
 | 23 Dual Sword Humanoid clips (idle, combo attacks, jumps, runs, walks), made for the pack's UE-style skeleton (`pelvis`, `spine_01`, `Weapon_L`) | Human Melee Animations FREE's HumanF and HumanM, Kevin Iglesias rigs (`B-hips`, `B-spine`, other proportions) | 23 | 46 of 46 | 0.001° / 0.001 cm |
+| 86 Quaternius Universal Animation Library 1 and 2 clips (`com.humanoid.clips`, CC0): locomotion, combat, interactions, idles, `A_TPose` | the same HumanF and HumanM | 86 | 172 of 172 | 0.001° / 0.001 cm |
 
-SA bakes a Humanoid clip on each character through that character's Avatar, so it gets Unity's own retargeting. A bone with no counterpart on the new skeleton (the Dual Sword rig's `Weapon_L`) is left out, as Unity leaves it out, and the character keeps the props it holds. Generic clips play only on a skeleton with the same bone paths. Playing Kevin Iglesias clips on the Dual Sword skeleton (the other direction) was not measured. These recordings are local checks; no release carries them.
+SA bakes a Humanoid clip on each character through that character's Avatar, so it gets Unity's own retargeting. A bone with no counterpart on the new skeleton (the Dual Sword rig's `Weapon_L`) is left out, as Unity leaves it out, and the character keeps the props it holds. Generic clips play only on a skeleton with the same bone paths. `--retarget-clips` takes an `Assets/` or `Packages/` folder and records `--max-clips` clips per part. A package from outside the pack must be in `UserSettings/sa-manifest.base.json` as well as in `Packages/manifest.json`, because unpacking a pack restores the manifest from that file. Playing Kevin Iglesias clips on the Dual Sword skeleton (the other direction) was not measured. These recordings are local checks; no release carries them.
 
 ## Clip switches
 
