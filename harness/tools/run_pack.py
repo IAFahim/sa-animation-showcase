@@ -169,7 +169,8 @@ def inspect_pack(pkg_id: str, slug: str, name: str) -> dict:
 
 def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end_clip: int,
                 part_dir: pathlib.Path, transitions: bool = False, mirror: bool = False, in_place: bool = False,
-                clips_folder: str = "", blend_trees: bool = False, sa_blend_seconds: float = 0.0) -> dict:
+                clips_folder: str = "", blend_trees: bool = False, sa_blend_seconds: float = 0.0,
+                all_pairs: bool = False, wait_seconds: float = 600.0) -> dict:
     """Build one character's scene, play it, wait for the recorder to finish in part_dir, and return the build summary."""
     if part_dir.exists():
         shutil.rmtree(part_dir)
@@ -180,7 +181,8 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
         f"return ShowcaseHarness.Editor.ShowcaseSceneBuilder.BuildForCharacter("
         f"{json.dumps(pkg_id)}, {json.dumps(slug)}, {json.dumps(name)}, {ci}, {start_clip}, {end_clip}, "
         f"{json.dumps(str(part_dir))}, {str(transitions).lower()}, {str(mirror).lower()}, {str(in_place).lower()}, "
-        f"{json.dumps(clips_folder) if clips_folder else 'null'}, {str(blend_trees).lower()}, {sa_blend_seconds:.4f}f);"
+        f"{json.dumps(clips_folder) if clips_folder else 'null'}, {str(blend_trees).lower()}, {sa_blend_seconds:.4f}f, "
+        f"{str(all_pairs).lower()});"
     )
     build_out = unity_eval(build_code, timeout=180, retries=10, sleep_sec=2.0)
     print(f"[run_pack] Built {part_dir.name} (clips {start_clip}..{end_clip}): {build_out}", flush=True)
@@ -194,7 +196,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
 
     done_flag = part_dir / "done.flag"
     error_txt = part_dir / "error.txt"
-    deadline = time.time() + 600.0
+    deadline = time.time() + wait_seconds
     while time.time() < deadline:
         if error_txt.exists():
             raise RuntimeError(f"Recording error in {part_dir.name}: {error_txt.read_text(encoding='utf-8')}")
@@ -204,7 +206,7 @@ def record_part(pkg_id: str, slug: str, name: str, ci: int, start_clip: int, end
             raise RuntimeError(f"Unity process died during recording of {part_dir.name}")
         time.sleep(0.5)
     else:
-        raise RuntimeError(f"Timed out after 600s waiting for {done_flag}")
+        raise RuntimeError(f"Timed out after {wait_seconds:.0f}s waiting for {done_flag}")
 
     wait_for_edit_mode(timeout_sec=120.0)
     return build_info
@@ -304,11 +306,12 @@ def record_mirror(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clip
                   f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm worst {c.get('worst_bone')}", flush=True)
 
 
-def record_in_place(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int) -> None:
+def record_in_place(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, clips_folder: str = "") -> None:
     """Play each character's first max_clips clips with root motion off: SA bakes them in place, Unity's Animator
     plays them with Apply Root Motion off. SA is compared with Unity's pose less the hips' horizontal travel, and its
     own hips must stay within 1 cm. Each clip is printed with what Unity does with its root motion, since a clip
-    whose travel is baked into the pose keeps travelling in Unity. Parts land in <rec>/<pack>/in-place.
+    whose travel is baked into the pose keeps travelling in Unity. With clips_folder, every clip in that folder plays
+    on each character instead, max_clips per part. Parts land in <rec>/<pack>/in-place.
     """
     if not unity_is_alive():
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
@@ -319,12 +322,18 @@ def record_in_place(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_cl
         shutil.rmtree(out_root)
     for ch in inspect_pack(pkg_id, slug, name)["characters"]:
         ci, clip_count = int(ch["index"]), int(ch["clip_count"])
-        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
-        record_part(pkg_id, slug, name, ci, 0, min(clip_count, max_clips) - 1, part_dir, in_place=True)
-        report_path = part_dir / "report.json"
-        clips = json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
+        if clips_folder:
+            chunks = split_chunks(folder_clip_count(clips_folder), max_clips)
+        else:
+            chunks = [(0, min(clip_count, max_clips) - 1)]
+        clips = []
+        for k, (start, end) in enumerate(chunks, 1):
+            part_dir = out_root / (f"char{ci}-{safe_name(str(ch['name']))}" + (f"-part{k}" if len(chunks) > 1 else ""))
+            record_part(pkg_id, slug, name, ci, start, end, part_dir, in_place=True, clips_folder=clips_folder)
+            report_path = part_dir / "report.json"
+            clips += json.loads(report_path.read_text(encoding="utf-8")).get("clips", []) if report_path.exists() else []
         passed = sum(1 for c in clips if c.get("status") == "PASS")
-        print(f"[in-place] {part_dir.name}: {passed}/{len(clips)} PASS", flush=True)
+        print(f"[in-place] char{ci}-{safe_name(str(ch['name']))}: {passed}/{len(clips)} PASS", flush=True)
         for c in clips:
             print(f"[in-place]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
                   f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm | hips travel unity {float(c.get('unity_hips_travel_cm', 0.0)):.1f} "
@@ -369,6 +378,30 @@ def record_retarget(pkg_id: str, slug: str, name: str, clips_folder: str, max_cl
         for c in clips:
             print(f"[retarget]   {c.get('clip')}: {c.get('status')} rot {float(c.get('max_bone_rot_deg', 0.0)):.3f}deg "
                   f"pos {float(c.get('max_bone_pos_cm', 0.0)):.3f}cm | worst {str(c.get('worst_bone')).split('/')[-1]}", flush=True)
+
+
+def record_all_pairs(pkg_id: str, slug: str, name: str, clips_folder: str, sa_blend_seconds: float) -> None:
+    """SA alone switches between every ordered pair of each character's clips (or of clips_folder's clips), with three
+    gates per switch: finite bones, settled on the new clip before the next switch, never faster than a hard cut.
+    One part per character lands in <rec>/<pack>/allpairs. The pack must already be unpacked.
+    """
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    out_root = REC_DIR / pkg_id / "allpairs"
+    if out_root.exists():
+        shutil.rmtree(out_root)
+    for ch in inspect_pack(pkg_id, slug, name)["characters"]:
+        ci = int(ch["index"])
+        part_dir = out_root / f"char{ci}-{safe_name(str(ch['name']))}"
+        record_part(pkg_id, slug, name, ci, 0, -1, part_dir, clips_folder=clips_folder, sa_blend_seconds=sa_blend_seconds,
+                    all_pairs=True, wait_seconds=7200.0)
+        data = json.loads((part_dir / "allpairs.json").read_text(encoding="utf-8-sig"))
+        print(f"[allpairs] {part_dir.name}: {data['passed']}/{data['switch_count']} switches pass over {data['clip_count']} clips "
+              f"({data['total_frames']} frames, SA blend {data['sa_blend_seconds']:.3f} s); not finite {data['not_finite']}, "
+              f"not settled {data['not_settled']}, faster than a cut {data['faster_than_cut']}", flush=True)
+        for row in [r for r in data["switches"] if not r["pass"]][:20]:
+            print(f"[allpairs]   FAIL {row['from']} -> {row['to']}: sa {row['sa_peak_cm']:.2f} cut {row['cut_peak_cm']:.2f} "
+                  f"settled {row['settled_cm']:.4f} finite {row['finite']}", flush=True)
 
 
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
@@ -588,9 +621,12 @@ def main() -> None:
                       help="record clips with root motion off: SA in place against Unity's Animator with Apply Root Motion off")
     mode.add_argument("--blend-trees", action="store_true",
                       help="compare SA's directional blend with Unity 8, 4 and 2 direction blend trees")
+    mode.add_argument("--all-pairs", action="store_true",
+                      help="SA alone switches between every ordered pair of clips, with no video; use --clips-folder for another folder's clips")
     mode.add_argument("--retarget-clips", metavar="ASSETS_FOLDER",
                       help="play every clip in this Assets/ folder on each character instead of its own clips")
     ap.add_argument("--skip-unpack", action="store_true")
+    ap.add_argument("--clips-folder", default="", help="with --all-pairs or --in-place: play this Assets/ or Packages/ folder's clips instead of the pack's")
     ap.add_argument("--sa-blend-seconds", type=float, default=0.0,
                     help="with --transitions: SA's blend length; Unity keeps 0.3 s (default: the same as Unity's)")
     ap.add_argument("--max-clips", type=int, default=80)
@@ -606,10 +642,12 @@ def main() -> None:
         record_mirror(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
     elif args.blend_trees:
         record_blend_trees(args.pkg_id, args.slug, args.name, args.skip_unpack)
+    elif args.all_pairs:
+        record_all_pairs(args.pkg_id, args.slug, args.name, args.clips_folder, args.sa_blend_seconds)
     elif args.retarget_clips:
         record_retarget(args.pkg_id, args.slug, args.name, args.retarget_clips, args.max_clips)
     elif args.in_place:
-        record_in_place(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips)
+        record_in_place(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.clips_folder or "")
     else:
         result = record_pack(args.pkg_id, args.slug, args.name, args.skip_unpack, args.max_clips, args.resume)
         if result.get("no_animations"):

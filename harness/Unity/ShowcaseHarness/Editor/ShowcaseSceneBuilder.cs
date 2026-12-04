@@ -43,7 +43,8 @@ namespace ShowcaseHarness.Editor
             bool inPlace = false,
             string clipsFolder = null,
             bool blendTrees = false,
-            float saBlendSeconds = 0f)
+            float saBlendSeconds = 0f,
+            bool allPairs = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 EditorApplication.isPlaying = false;
@@ -178,15 +179,15 @@ namespace ShowcaseHarness.Editor
             rig.SampleRate = 0f;
             // A transition run plays clips over time the way gameplay does: in place, with inertialized switches. An
             // in-place run bakes every clip in place against Unity's Animator with root motion off.
-            rig.InPlace = transitions || inPlace || blendTrees;
-            rig.Inertialize = transitions || blendTrees;
+            rig.InPlace = transitions || inPlace || blendTrees || allPairs;
+            rig.Inertialize = transitions || blendTrees || allPairs;
             rig.DiscoverClips = false;
             rig.Clips = new List<AnimationClip>(charGroup.Clips);
             rig.ClipOptions.Clear();
             // A clip played by a Foot IK state in the pack's controllers is baked with Unity's foot goals.
             var footIK = FootIKClips();
             foreach (var clip in charGroup.Clips.Where(footIK.Contains).Distinct())
-                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions || inPlace || blendTrees, ApplyFootIK = true });
+                rig.ClipOptions.Add(new ClipSettings { Clip = clip, InPlace = transitions || inPlace || blendTrees || allPairs, ApplyFootIK = true });
             rig.Autoplay = charGroup.Clips.Count > 0 ? charGroup.Clips[0] : null;
             EditorUtility.SetDirty(rig);
 
@@ -283,6 +284,7 @@ namespace ShowcaseHarness.Editor
             rec.ClipFootIK = charGroup.Clips.Select(c => c != null && footIK.Contains(c)).ToArray();
             rec.Transitions = transitions;
             rec.SaTransitionSeconds = saBlendSeconds;
+            rec.AllPairs = allPairs;
             rec.LeftController = transitions ? TransitionController(charGroup.Clips, footIK) : null;
             rec.InPlace = inPlace;
             rec.BlendTrees = blendTrees && blendMissing == null;

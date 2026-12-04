@@ -278,9 +278,11 @@ namespace ShowcaseHarness
             ffmpeg.BeginErrorReadLine();
             ffmpegInput = ffmpeg.StandardInput.BaseStream;
 
-            if (Transitions || BlendTrees)
+            if (Transitions || BlendTrees || AllPairs)
             {
-                if (BlendTrees)
+                if (AllPairs)
+                    yield return RecordAllPairs(em, skinning, rigEntity);
+                else if (BlendTrees)
                     yield return RecordBlendTrees(em, skinning, rigEntity);
                 else
                     yield return RecordTransitions(em, skinning, rigEntity);
