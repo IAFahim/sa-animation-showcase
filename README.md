@@ -102,6 +102,46 @@ SA bakes a Humanoid clip on each character through that character's Avatar, so i
 
 SA never pops like a hard cut, but on large switches it whips: the sword flip above runs over about 4 frames where Unity takes 9. The likely cause is in [sa-motion#8](https://github.com/IAFahim/sa-motion/issues/8). In this harness Unity's pose lags SA's clip time by one frame, so a peak at the end of a blend window can land outside Unity's window.
 
+## Different characters
+
+The same clips on characters that differ in height, width, head size, skeleton and skin count. Left of each pair is Unity's `Animator`, right is SA (`com.sa.unity`, GPU skinning). Frames are taken at the same phase of `Idle_Loop`, `Sprint_Loop`, `Sword_Attack` and `Roll` (Quaternius Universal Animation Library clips, CC0), played on each character through its own Avatar.
+
+![Six characters playing four clips, Unity beside SA](docs/different-characters.png)
+
+| Character | Rig | Height | Look | Clips | Passed | Largest bone error |
+|---|---|---|---|---|---|---|
+| Quaternius Mannequin_F | Humanoid | 1.93 m | adult | 86 | 86 | 0.227 deg / 0.205 cm |
+| Eve (Frank RPG Mage) | Humanoid | 1.45 m | short | 87 | 87 | 0.226 deg / 0.150 cm |
+| KayKit Mage | Humanoid | 2.83 m | big head, chibi | 92 | 92 | 0.114 deg / 0.064 cm |
+| KayKit Barbarian Large | Humanoid | 4.50 m | huge, wide shoulders | 149 | 149 | 0.224 deg / 0.394 cm |
+| HumanM (Kevin Iglesias) | Humanoid | 1.93 m | tall, 5 skins | 132 | 132 | 0.997 deg / 0.191 cm |
+| Lutha (vex) | Humanoid | 1.97 m | broad, skeletal | 96 | 96 | 0.227 deg / 0.315 cm |
+
+The pass gate, set before the run: every bone of every sampled frame within 1.0 deg and 1.0 cm of Unity, finite matrices, GPU and CPU within 0.05 deg. The numbers above are from the full sweep (each character's own clips plus the 86 UAL clips); the frames in the sheet agree to 0.002 deg and 0.002 cm.
+
+### Whole sweep
+
+Every character in the 41 local packs plus Quaternius UAL1, UAL2 and Mannequin_F: 42 sets, 204 characters (74 Humanoid, 130 Generic), 19,659 character and clip pairs (13,237 native clips, 6,278 UAL clips retargeted, 144 skin checks). **19,619 pass, 40 fail.**
+
+| Class | Characters | Pairs | Passed |
+|---|---|---|---|
+| Humanoid | 74 | 17,306 | 17,267 |
+| Generic | 130 | 2,353 | 2,352 |
+| Short | 21 | 212 | 212 |
+| Standard | 13 | 526 | 526 |
+| Tall | 93 | 4,882 | 4,863 |
+| Wide | 178 | 18,966 | 18,926 |
+
+A character can be in more than one look class. The 40 failures fall into three classes, one issue each:
+
+| Failure class | Pairs | Worst | Issue |
+|---|---|---|---|
+| Right upper arm flips by about 123 deg | 5 | 122.94 deg / 58.1 cm | [com.sa.unity#17](https://github.com/IAFahim/com.sa.unity/issues/17) |
+| Slightly over the gate | 32 | 3.30 deg / 5.61 cm | [com.sa.unity#18](https://github.com/IAFahim/com.sa.unity/issues/18) |
+| Very long clip (51 to 85 s) does not bake | 3 | no measurement | [com.sa.unity#19](https://github.com/IAFahim/com.sa.unity/issues/19) |
+
+Measured on the llm PC (AMD Radeon 740M, Vulkan), Unity 7000.0.0a22, `com.sa.unity` 3e47071. Only images and numbers are published here: no model, clip, texture or package file.
+
 ## Releases (41 Packs)
 
 ### 3D Animations (18 Packs)
