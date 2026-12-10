@@ -404,6 +404,10 @@ def record_all_pairs(pkg_id: str, slug: str, name: str, clips_folder: str, sa_bl
                   f"settled {row['settled_cm']:.4f} finite {row['finite']}", flush=True)
 
 
+def within_parity_limit(value) -> bool:
+    return type(value) in (int, float) and 0 <= value <= 1
+
+
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
     if not unity_is_alive():
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
@@ -477,6 +481,26 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
             if not clips:
                 raise RuntimeError(f"Zero clips recorded in {report_path}")
 
+            expected = planned_parts[part_label][1]
+            if (len(expected) != end_clip - start_clip + 1
+                    or not isinstance(clips, list)
+                    or any(not isinstance(c, dict) for c in clips)
+                    or [c.get("clip") for c in clips] != expected):
+                raise RuntimeError(f"Recorded clips do not match the planned order for {part_label}")
+
+            failing = [
+                c for c in clips
+                if c.get("status") != "PASS"
+                or not all(within_parity_limit(c.get(key)) for key in
+                           ("max_bone_rot_deg", "max_bone_pos_cm", "mean_bone_rot_deg", "mean_bone_pos_cm"))
+                or ("sa_hips_travel_cm" in c and not within_parity_limit(c["sa_hips_travel_cm"]))
+            ]
+            if failing:
+                print(f"[run_pack] FAILING CLIPS in {part_label}:", file=sys.stderr, flush=True)
+                for fc in failing:
+                    print(f"  {json.dumps(fc)}", file=sys.stderr, flush=True)
+                raise RuntimeError(f"Parity gate failed for {part_label} ({len(failing)} failing clips)")
+
             passed = sum(1 for c in clips if c.get("status") == "PASS")
             max_rot = max(float(c.get("max_bone_rot_deg", 0.0)) for c in clips)
             max_pos = max(float(c.get("max_bone_pos_cm", 0.0)) for c in clips)
@@ -490,18 +514,6 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
                 f"mean_mad={mean_mad:.4f} | extra_bones={extra_bones} | rigid={rigid_attach}",
                 flush=True,
             )
-
-            failing = [
-                c for c in clips
-                if c.get("status") != "PASS"
-                or float(c.get("max_bone_rot_deg", 0.0)) > 1.0
-                or float(c.get("max_bone_pos_cm", 0.0)) > 1.0
-            ]
-            if failing:
-                print(f"[run_pack] FAILING CLIPS in {part_label}:", file=sys.stderr, flush=True)
-                for fc in failing:
-                    print(f"  {json.dumps(fc)}", file=sys.stderr, flush=True)
-                raise RuntimeError(f"Parity gate failed for {part_label} ({len(failing)} failing clips)")
 
             pub_res = run([
                 sys.executable, str(TOOLS_DIR / "publish_pack.py"),
