@@ -103,6 +103,9 @@ namespace ShowcaseHarness
             public int frame_count;
             public int extra_bone_count;
             public int rigid_attachment_count;
+            public long expected_bone_samples;
+            public long compared_bone_samples;
+            public long invalid_bone_samples;
             public float max_bone_rot_deg;
             public float max_bone_pos_cm;
             public float mean_bone_rot_deg;
@@ -134,6 +137,22 @@ namespace ShowcaseHarness
             public List<ClipParityReport> clips = new List<ClipParityReport>();
         }
 
+        static bool IsFinitePose(float4x4 pose) =>
+            math.all(math.isfinite(pose.c0.xyz)) && math.all(math.isfinite(pose.c1.xyz)) &&
+            math.all(math.isfinite(pose.c2.xyz)) && math.all(math.isfinite(pose.c3.xyz));
+
+        static bool HasFullComparisonCoverage(bool mappingUnique, int rigBones, int referenceBones, long expectedSamples, long comparedSamples) =>
+            mappingUnique && rigBones == referenceBones && expectedSamples > 0 && comparedSamples == expectedSamples;
+
+        static int CountInvalidMirrorInputs(Transform[] bones)
+        {
+            int invalid = 0;
+            for (int b = 0; b < bones.Length; b++)
+                if (bones[b] != null && !IsFinitePose((float4x4)bones[b].localToWorldMatrix))
+                    invalid++;
+            return invalid;
+        }
+
         IEnumerator Start()
         {
             Directory.CreateDirectory(OutputDir);
@@ -143,6 +162,8 @@ namespace ShowcaseHarness
             Time.captureDeltaTime = 1f / Fps;
             Application.runInBackground = true;
 
+            int mirrorRestInvalid = 0;
+            bool mappingUnique = true;
             if (LeftRoot != null)
             {
                 leftAllTransforms = LeftRoot.GetComponentsInChildren<Transform>(true);
@@ -158,6 +179,8 @@ namespace ShowcaseHarness
                 leftBones = new Transform[BonePaths.Length];
                 for (int b = 0; b < BonePaths.Length; b++)
                     leftBones[b] = string.IsNullOrEmpty(BonePaths[b]) ? LeftRoot.transform : LeftRoot.transform.Find(BonePaths[b]);
+                if (Mirror)
+                    mirrorRestInvalid = CountInvalidMirrorInputs(leftBones);
                 foreach (var smr in LeftRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                     smr.updateWhenOffscreen = true;
                 leftRestModel = new quaternion[leftBones.Length];
@@ -165,8 +188,8 @@ namespace ShowcaseHarness
                     leftRestModel[b] = leftBones[b] != null ? OrthonormalRotation((float4x4)leftBones[b].localToWorldMatrix) : quaternion.identity;
                 var boneIndex = new Dictionary<Transform, int>();
                 for (int b = 0; b < leftBones.Length; b++)
-                    if (leftBones[b] != null)
-                        boneIndex.TryAdd(leftBones[b], b);
+                    if (leftBones[b] != null && !boneIndex.TryAdd(leftBones[b], b))
+                        mappingUnique = false;
                 leftParent = new int[leftBones.Length];
                 var depth = new int[leftBones.Length];
                 for (int b = 0; b < leftBones.Length; b++)
@@ -342,6 +365,7 @@ namespace ShowcaseHarness
                 double sumRot = 0;
                 double sumPos = 0;
                 long sampleCount = 0;
+                long invalidSamples = 0;
                 string worstBone = BonePaths.Length > 0 ? BonePaths[0] : "";
                 bool failureSaved = false;
                 float3 leftHipsStart = 0f;
@@ -408,13 +432,20 @@ namespace ShowcaseHarness
                             float3 fp = gpuPoseArr[FocusBoneIndex].c3.xyz;
                             rightFocusOffset = new Vector3(fp.x, 0f, fp.z);
                         }
+                        bool mirrorFrameValid = true;
                         if (Mirror && leftBones != null)
-                            ReflectLeftPose();
+                        {
+                            int nonfinite = mirrorRestInvalid > 0 ? mirrorRestInvalid : CountInvalidMirrorInputs(leftBones);
+                            invalidSamples += nonfinite;
+                            mirrorFrameValid = nonfinite == 0;
+                            if (mirrorFrameValid)
+                                ReflectLeftPose();
+                        }
                         // In place, SA's pose is Unity's with every bone the clip moves, and everything under it, moved
                         // back by the hips' horizontal travel since the clip's first frame, whether Unity dropped that
                         // travel or kept it baked into the pose. Bones the clip leaves still stay where Unity has them.
                         float3 inPlaceShift = 0f;
-                        if (InPlace && leftBones != null && FocusBoneIndex < leftBones.Length && leftBones[FocusBoneIndex] != null)
+                        if (mirrorFrameValid && InPlace && leftBones != null && FocusBoneIndex < leftBones.Length && leftBones[FocusBoneIndex] != null)
                         {
                             float3 leftHips = (float3)leftBones[FocusBoneIndex].position - (float3)LeftOrigin;
                             float3 rightHips = gpuPoseArr[FocusBoneIndex].c3.xyz;
@@ -427,17 +458,21 @@ namespace ShowcaseHarness
                             unityTravel = math.max(unityTravel, math.length(inPlaceShift) * 100f);
                             saTravel = math.max(saTravel, math.length((rightHips - rightHipsStart).xz) * 100f);
                         }
-                        for (int b = 0; b < boneCount; b++)
+                        for (int b = 0; mirrorFrameValid && b < boneCount; b++)
                         {
                             if (leftBones == null || b >= leftBones.Length || leftBones[b] == null)
                                 continue;
                             float4x4 leftModel = Mirror ? new float4x4(mirrorRot[b], mirrorPos[b]) : (float4x4)leftBones[b].localToWorldMatrix;
+                            float4x4 rightModel = gpuPoseArr[b];
+                            if (!IsFinitePose(leftModel) || !IsFinitePose(rightModel))
+                            {
+                                invalidSamples++;
+                                continue;
+                            }
                             float3 leftPos = Mirror ? mirrorPos[b] : leftModel.c3.xyz - (float3)LeftOrigin - (travels != null && travels[b] ? inPlaceShift : 0f);
                             quaternion leftRot = Mirror ? mirrorRot[b] : OrthonormalRotation(leftModel);
-                            float4x4 rightModel = gpuPoseArr[b];
                             float3 rightPos = rightModel.c3.xyz;
                             float posCm = math.distance(leftPos, rightPos) * 100f;
-                            maxHeightGap = math.max(maxHeightGap, math.abs(leftPos.y - rightPos.y) * 100f);
                             quaternion rightRot = OrthonormalRotation(rightModel);
                             // acos of a dot near 1 bottoms out near 0.09 degrees in float; atan2 of the relative rotation resolves smaller errors.
                             float4 relative = math.mul(math.conjugate(leftRot), rightRot).value;
@@ -448,6 +483,13 @@ namespace ShowcaseHarness
                             if (c2Dot < 0f)
                                 rotDeg = math.max(rotDeg, math.degrees(math.acos(c2Dot)));
 
+                            if (!math.isfinite(rotDeg) || !math.isfinite(posCm))
+                            {
+                                invalidSamples++;
+                                continue;
+                            }
+
+                            maxHeightGap = math.max(maxHeightGap, math.abs(leftPos.y - rightPos.y) * 100f);
                             sumRot += rotDeg;
                             sumPos += posCm;
                             sampleCount++;
@@ -489,7 +531,9 @@ namespace ShowcaseHarness
                     totalRecordedFrames++;
                 }
 
-                bool pass = maxRot <= 1.0f && maxPos <= 1.0f && saTravel <= 1.0f;
+                long expectedSamples = (long)clipFrames * BonePaths.Length;
+                bool pass = HasFullComparisonCoverage(mappingUnique, boneCount, BonePaths.Length, expectedSamples, sampleCount) &&
+                    maxRot <= 1.0f && maxPos <= 1.0f && saTravel <= 1.0f;
                 report.clips.Add(new ClipParityReport
                 {
                     character = CharacterName,
@@ -499,6 +543,9 @@ namespace ShowcaseHarness
                     frame_count = clipFrames,
                     extra_bone_count = ExtraBoneCount,
                     rigid_attachment_count = RigidAttachmentCount,
+                    expected_bone_samples = expectedSamples,
+                    compared_bone_samples = sampleCount,
+                    invalid_bone_samples = invalidSamples,
                     max_bone_rot_deg = maxRot,
                     max_bone_pos_cm = maxPos,
                     mean_bone_rot_deg = sampleCount > 0 ? (float)(sumRot / sampleCount) : 0f,
