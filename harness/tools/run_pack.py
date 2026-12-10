@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 
+from parity_receipt import parity_failures
+
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
 REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
 STAGE_DIR = pathlib.Path(os.environ.get("SA_STAGE_DIR", pathlib.Path.home() / ".cache" / "sa-pack-stage"))  # a staged .unitypackage can be several GB
@@ -404,10 +406,6 @@ def record_all_pairs(pkg_id: str, slug: str, name: str, clips_folder: str, sa_bl
                   f"settled {row['settled_cm']:.4f} finite {row['finite']}", flush=True)
 
 
-def within_parity_limit(value) -> bool:
-    return type(value) in (int, float) and 0 <= value <= 1
-
-
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
     if not unity_is_alive():
         raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
@@ -488,13 +486,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
                     or [c.get("clip") for c in clips] != expected):
                 raise RuntimeError(f"Recorded clips do not match the planned order for {part_label}")
 
-            failing = [
-                c for c in clips
-                if c.get("status") != "PASS"
-                or not all(within_parity_limit(c.get(key)) for key in
-                           ("max_bone_rot_deg", "max_bone_pos_cm", "mean_bone_rot_deg", "mean_bone_pos_cm"))
-                or ("sa_hips_travel_cm" in c and not within_parity_limit(c["sa_hips_travel_cm"]))
-            ]
+            failing = parity_failures(clips)
             if failing:
                 print(f"[run_pack] FAILING CLIPS in {part_label}:", file=sys.stderr, flush=True)
                 for fc in failing:

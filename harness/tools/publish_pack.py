@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+from parity_receipt import checked_clips
+
 REPO_DIR = pathlib.Path(__file__).resolve().parents[2]
 GH_REPO = "IAFahim/sa-animation-showcase"
 NIX_HOST = os.environ["SA_PACK_HOST"]
@@ -216,19 +218,12 @@ def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dic
         validate_video_stream(stream_info, mp4_path)
 
         report = json.loads(rpt_path.read_text(encoding="utf-8"))
-        clips = report.get("clips", [])
-        if not clips:
-            raise RuntimeError(f"Zero clips in {rpt_path}")
+        clips = checked_clips(report, rpt_path)
 
         for c in clips:
-            rot = float(c.get("max_bone_rot_deg", 0.0))
-            pos = float(c.get("max_bone_pos_cm", 0.0))
+            rot = c["max_bone_rot_deg"]
+            pos = c["max_bone_pos_cm"]
             mad = float(c.get("mean_pixel_mad", 0.0))
-            if c.get("status") != "PASS" or rot > 1.0 or pos > 1.0:
-                raise RuntimeError(
-                    f"Clip parity gate failed in {rpt_path.name}: {c.get('character')} / {c.get('clip')} "
-                    f"status={c.get('status')} rot={rot:.4f} pos={pos:.4f}"
-                )
             if report.get("character_name", "") in skin_checks:
                 skin_check_clips += 1
             else:
@@ -396,8 +391,9 @@ def main() -> None:
     if not args.report or not args.video or not args.frames or not args.out_dir:
         ap.error("--report, --video, --frames, and --out-dir are required unless --publish-only is specified")
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     report = json.loads(args.report.read_text(encoding="utf-8"))
+    checked_clips(report, args.report)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
     pkg_id = str(report["pkg_id"])
     slug = str(report["slug"])
     stem = f"{pkg_id}_{slug}" + (f"_{args.part}" if args.part else "")
