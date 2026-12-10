@@ -65,6 +65,27 @@ namespace ShowcaseHarness.Editor
             }
         }
 
+        static Unity.Entities.BlobAssetReference<SA.Clip> BakeForLibraryProbe(Type builder, object[] arguments, out string rejection)
+        {
+            var methods = builder.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var method = methods.SingleOrDefault(m => m.Name == "BuildClipWithBudget" && m.GetParameters().Length > arguments.Length &&
+                m.GetParameters()[arguments.Length].IsOut);
+            var hasBudget = method != null;
+            method ??= methods.Single(m => m.Name == "BuildClip" && m.GetParameters().Length >= arguments.Length);
+            var inputs = method.GetParameters().Select((p, i) => i < arguments.Length ? arguments[i] :
+                hasBudget && i == arguments.Length ? null : p.DefaultValue).ToArray();
+            var blob = (Unity.Entities.BlobAssetReference<SA.Clip>)method.Invoke(null, inputs);
+            rejection = null;
+            if (!blob.IsCreated && hasBudget)
+            {
+                var budget = inputs[arguments.Length];
+                var budgetType = budget?.GetType();
+                if (budgetType?.GetProperty("Fits")?.GetValue(budget) is bool fits && !fits)
+                    rejection = budgetType.GetMethod("Rejection", new[] { typeof(AnimationClip) })?.Invoke(budget, new[] { arguments[2] }) as string;
+            }
+            return blob;
+        }
+
         // Measures the shipped library path (RigBuilder bake + Sampling.At) against Unity's SampleAnimation
         // at ProbeHz, in model space under the skeleton's top bones, and lists the worst moments per clip.
         public static string MeasureLibrary(string packId, string slug, string packName, int charIndex, string clipFilter)
@@ -105,10 +126,24 @@ namespace ShowcaseHarness.Editor
                         all[i].localPosition = rest[i].Position; all[i].localRotation = rest[i].Rotation; all[i].localScale = rest[i].Scale;
                     }
                     var key = (Unity.Entities.Hash128)Call("ClipKey", root, clip, 0f, rigId);
-                    var blob = (Unity.Entities.BlobAssetReference<SA.Clip>)Call("BuildClip", root, skeleton, clip, 0f, rigId, key);
+                    var blob = BakeForLibraryProbe(builder, new object[] { root, skeleton, clip, 0f, rigId, key }, out var rejection);
+                    if (!blob.IsCreated)
+                    {
+                        if (string.IsNullOrEmpty(rejection))
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=not-created (no budget diagnostic)\n", clip.name);
+                        else
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=budget-rejected: {1}\n", clip.name, rejection);
+                        continue;
+                    }
                     try
                     {
                         ref var baked = ref blob.Value;
+                        if (count == 0 || baked.FrameCount < 2 || baked.Samples.Length != (long)count * baked.FrameCount)
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-bake bones={1} frames={2} samples={3}\n",
+                                clip.name, count, baked.FrameCount, baked.Samples.Length);
+                            continue;
+                        }
                         var unity = new SA.BonePose[count];
                         var sa = new SA.BonePose[count];
                         var lin = new SA.BonePose[count];
