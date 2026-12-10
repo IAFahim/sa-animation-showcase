@@ -112,7 +112,7 @@ namespace ShowcaseHarness.Editor
                         var unity = new SA.BonePose[count];
                         var sa = new SA.BonePose[count];
                         var lin = new SA.BonePose[count];
-                        var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string bone, float linRot, float linPos)>();
+                        var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string rotBone, string posBone, float linRot, float linPos)>();
                         var steps = Mathf.CeilToInt(clip.length * ProbeHz);
                         for (var s = 0; s <= steps; s++)
                         {
@@ -137,23 +137,30 @@ namespace ShowcaseHarness.Editor
                             var ms = ModelSpace(sa, parents);
                             var ml = ModelSpace(lin, parents);
                             float rot = 0f, pos = 0f, linRot = 0f, linPos = 0f;
-                            var bone = "";
+                            string rotBone = "", posBone = "";
                             for (var b = 0; b < count; b++)
                             {
                                 var r = Angle(mu[b].Rotation, ms[b].Rotation);
                                 var p = Unity.Mathematics.math.distance(mu[b].Position, ms[b].Position) * 100f;
-                                if (r > rot) { rot = r; bone = skeleton[b].name; }
-                                pos = Mathf.Max(pos, p);
+                                if (r > rot) { rot = r; rotBone = skeleton[b].name; }
+                                var nextPos = Mathf.Max(pos, p);
+                                if (!nextPos.Equals(pos)) posBone = nextPos > 0f ? skeleton[b].name : "";
+                                pos = nextPos;
                                 linRot = Mathf.Max(linRot, Angle(mu[b].Rotation, ml[b].Rotation));
                                 linPos = Mathf.Max(linPos, Unity.Mathematics.math.distance(mu[b].Position, ml[b].Position) * 100f);
                             }
-                            worst.Add((rot, pos, t, bone, linRot, linPos));
+                            worst.Add((rot, pos, t, rotBone, posBone, linRot, linPos));
                         }
+                        var maxRot = worst.Max(w => w.rot);
+                        var maxPos = worst.Max(w => w.pos);
+                        var rotPeak = worst.First(w => w.rot.Equals(maxRot));
+                        var posPeak = worst.First(w => w.pos.Equals(maxPos));
                         var top = worst.OrderByDescending(w => Mathf.Max(w.rot, w.pos)).Take(3).ToList();
-                        sb.AppendFormat(CultureInfo.InvariantCulture, "{0} frames={1} dur={2:F4} fps={3:F1} | max sa rot={4:F3} pos={5:F3} | max lin rot={6:F3} pos={7:F3} | worst:",
-                            clip.name, baked.FrameCount, baked.Duration, clip.frameRate, worst.Max(w => w.rot), worst.Max(w => w.pos), worst.Max(w => w.linRot), worst.Max(w => w.linPos));
+                        sb.AppendFormat(CultureInfo.InvariantCulture, "{0} frames={1} dur={2:F4} fps={3:F1} | max sa rot={4:F3} pos={5:F3} | max lin rot={6:F3} pos={7:F3} | peaks: rotBone={8} rotT={9:F4} posBone={10} posT={11:F4} | worst:",
+                            clip.name, baked.FrameCount, baked.Duration, clip.frameRate, maxRot, maxPos, worst.Max(w => w.linRot), worst.Max(w => w.linPos),
+                            rotPeak.rotBone, rotPeak.t, posPeak.posBone, posPeak.t);
                         foreach (var w in top)
-                            sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) {2} rot={3:F3} pos={4:F3} lin={5:F3}/{6:F3};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.bone, w.rot, w.pos, w.linRot, w.linPos);
+                            sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) rotBone={2} rot={3:F3} posBone={4} pos={5:F3} lin={6:F3}/{7:F3};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.rotBone, w.rot, w.posBone, w.pos, w.linRot, w.linPos);
                         sb.Append('\n');
                     }
                     finally
