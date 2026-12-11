@@ -166,6 +166,12 @@ namespace ShowcaseHarness.Editor
                             rotPeak.rotBone, rotPeak.t, posPeak.posBone, posPeak.t, rotPeak.rotIndex, posPeak.posIndex);
                         foreach (var w in top)
                             sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) rotBone={2} rot={3:F3} posBone={4} pos={5:F3} lin={6:F3}/{7:F3} rotIndex={8} posIndex={9};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.rotBone, w.rot, w.posBone, w.pos, w.linRot, w.linPos, w.rotIndex, w.posIndex);
+                        sb.Append(" | clipId=");
+                        if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out string guid, out long fileId)
+                            && !string.IsNullOrEmpty(guid) && fileId != 0)
+                            sb.Append(guid).Append(':').Append(fileId.ToString(CultureInfo.InvariantCulture));
+                        else
+                            sb.Append("unavailable");
                         sb.Append('\n');
                     }
                     finally
