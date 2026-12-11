@@ -1,0 +1,98 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace ShowcaseHarness.Editor
+{
+    public static class FlyingMageIdentity
+    {
+        const string Root = "Assets/ActivePack";
+        const string ClipName = "idle_Flying_to_Ground(Dynamic)";
+        const string CharacterName = "00_T-Pose";
+
+        [Serializable]
+        public sealed class Asset
+        {
+            public string path;
+            public string guid;
+            public string localId;
+        }
+
+        [Serializable]
+        public sealed class Census
+        {
+            public int expectedPack = 77575;
+            public string unityVersion;
+            public bool exactCount;
+            public Asset[] clips;
+            public Asset[] characters;
+        }
+
+        public static void Run()
+        {
+            if (!AssetDatabase.IsValidFolder(Root))
+                throw new InvalidDataException("Import the authorized pack into Assets/ActivePack first.");
+
+            var clips = new List<Asset>();
+            var characters = new List<Asset>();
+            var paths = new Dictionary<string, byte>(StringComparer.Ordinal);
+            foreach (string type in new[] { "t:AnimationClip", "t:Prefab", "t:Model" })
+            {
+                byte flag = type == "t:AnimationClip" ? (byte)1 : (byte)2;
+                foreach (string guid in AssetDatabase.FindAssets(type, new[] { Root }))
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(guid);
+                    if (!path.StartsWith(Root + "/", StringComparison.Ordinal))
+                        throw new InvalidDataException("Asset search escaped ActivePack.");
+                    paths.TryGetValue(path, out byte prior);
+                    paths[path] = (byte)(flag | prior);
+                }
+            }
+
+            int inspected = 0;
+            foreach (var path in paths.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                if (path.Value != 0)
+                    foreach (var obj in AssetDatabase.LoadAllAssetsAtPath(path.Key))
+                        if (obj is AnimationClip clip && clip.name == ClipName)
+                            clips.Add(Identity(clip, path.Key));
+                if ((path.Value & 2) != 0 && AssetDatabase.LoadAssetAtPath<GameObject>(path.Key) is GameObject model
+                    && model.name == CharacterName)
+                    characters.Add(Identity(model, path.Key));
+                if (++inspected % 32 == 0)
+                    EditorUtility.UnloadUnusedAssetsImmediate(true);
+            }
+
+            var census = new Census
+            {
+                unityVersion = Application.unityVersion,
+                exactCount = clips.Count == 2 && characters.Count == 1,
+                clips = Ordered(clips),
+                characters = Ordered(characters)
+            };
+            Debug.Log("SHOWCASE_77575_IDENTITY " + JsonUtility.ToJson(census));
+            if (!census.exactCount)
+                throw new InvalidDataException("Expected two exact clips and one exact character; do not select by name or order.");
+        }
+
+        static Asset Identity(UnityEngine.Object obj, string path)
+        {
+            if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out string guid, out long id)
+                || guid == null || guid.Length != 32 || guid.Any(c => !Uri.IsHexDigit(c)) || id == 0)
+                throw new InvalidDataException("Matching asset has no persistent GUID and signed local ID.");
+            return new Asset { path = path, guid = guid.ToLowerInvariant(), localId = id.ToString(CultureInfo.InvariantCulture) };
+        }
+
+        static Asset[] Ordered(List<Asset> values)
+        {
+            if (values.Select(x => (x.guid, x.localId)).Distinct().Count() != values.Count)
+                throw new InvalidDataException("Matching assets repeated a persistent identity.");
+            return values.OrderBy(x => x.guid, StringComparer.Ordinal)
+                .ThenBy(x => long.Parse(x.localId, CultureInfo.InvariantCulture)).ToArray();
+        }
+    }
+}
