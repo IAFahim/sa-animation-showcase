@@ -1,0 +1,35 @@
+from pathlib import Path
+import hashlib, json, os, shutil, subprocess, sys, tempfile
+files = Path(__file__).resolve().parent
+src, dotnet = map(lambda x: Path(x).resolve(), sys.argv[1:])
+root = dotnet.parent
+rel = Path("harness/Unity/ShowcaseHarness/Editor")
+with tempfile.TemporaryDirectory() as td:
+    w = Path(td)
+    env = dict(os.environ, DOTNET_CLI_HOME=str(w), DOTNET_NOLOGO="1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1")
+    def cmd(args, **kwargs):
+        return subprocess.run(args, cwd=w, env=env, **kwargs)
+    (w/rel).mkdir(parents=True)
+    for name, sha in [("PackAnalyzer.cs", "1d531a9a5efe621c9ccc2ef6ed66e3b338135272"), ("InterpolationProbe.cs", "0a1018564bc362e081bb973f1a8b286428f867ff")]:
+        b = (src/rel/name).read_bytes()
+        assert hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest() == sha, name
+        (w/rel/name).write_bytes(b)
+    patch = files/"exact-bake-batch.patch.txt"
+    assert hashlib.sha256(patch.read_bytes()).hexdigest() == "8db49e6c4710c2f0a1c4a56827c7f50b45a254ffcbedfd0e065762af3746367d"
+    cmd(["git","apply","--check",str(patch)],check=True)
+    cmd(["git","apply",str(patch)],check=True)
+    a = (w/rel/"PackAnalyzer.cs").read_text()
+    prefix = a[a.index("public static PackAnalysis AnalyzeActivePack"):a.index("            var analysis = new PackAnalysis")]
+    tail = a[a.index("            if (!prepare) return analysis;"):a.index("        public static bool UpgradeMaterialToUrpLit")]
+    middle = '            var analysis = Loaded;\n            if (!prepare) Inspects++;\n            const string rootDir = "Assets/ActivePack";\n'
+    case = (files/"Case.template.txt").read_text().replace("/*METHODS*/",prefix+middle+tail)
+    cs = sorted((root/"sdk").glob("10.*/Roslyn/bincore/csc.dll"))[-1]
+    refs = sorted((root/"packs/Microsoft.NETCore.App.Ref").glob("10.*/ref/net10.0"))[-1]
+    (w/"refs.rsp").write_text("".join('-reference:"'+str(p)+'"\n' for p in refs.glob("*.dll")))
+    for name, code, expected, exitcode in [("Case",case,27,0),("Plant",case.replace("if (!prepare) return analysis;","if (prepare && !prepare) return analysis;"),8,1)]:
+        (w/(name+".cs")).write_text(code)
+        (w/(name+".runtimeconfig.json")).write_text(json.dumps({"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}))
+        cmd([dotnet,cs,"-nologo","-langversion:9","-warnaserror+","-target:exe","-out:"+name+".dll","@refs.rsp",name+".cs",str(rel/"Issue19Batch.cs")],check=True)
+        proc=cmd([dotnet,name+".dll"],text=True,stdout=subprocess.PIPE)
+        print(name+": "+proc.stdout.splitlines()[-1])
+        assert proc.returncode == exitcode and proc.stdout.splitlines()[-1] == f"TOTAL {expected}/27"

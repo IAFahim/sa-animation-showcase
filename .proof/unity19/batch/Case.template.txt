@@ -1,0 +1,87 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
+using UnityEngine;
+using UnityEditor;
+using ShowcaseHarness.Editor;
+
+namespace UnityEngine {
+ public class Object { public string name, path, guid; public long id; }
+ public class GameObject:Object {}
+ public class AnimationClip:Object { public float length=51.4f,frameRate=30f; }
+ public class Material:Object {}
+ public static class Debug { public static void Log(object o){} public static void LogError(object o){} }
+}
+namespace UnityEditor {
+ public static class AssetDatabase {
+  public static int Saves, Mats;
+  public static readonly List<AnimationClip> assets=new();
+  public static string[] FindAssets(string q,string[] roots){Mats++;return new[]{"material"};}
+  public static string GUIDToAssetPath(string g)=>g;
+  public static T LoadAssetAtPath<T>(string s) where T:new()=>new T();
+  public static void SaveAssetIfDirty(UnityEngine.Object o){Saves++;}
+  public static void SaveAssets(){Saves++;}
+  public static string GetAssetPath(UnityEngine.Object o)=>o.path;
+  public static string GetAssetDependencyHash(string p)=>p.StartsWith("rig")?Test.rh:Test.ch;
+  public static UnityEngine.Object[] LoadAllAssetsAtPath(string path)=>assets.Where(c=>c.path==path).ToArray();
+  public static bool TryGetGUIDAndLocalFileIdentifier(UnityEngine.Object o,out string guid,out long id){guid=o.guid;id=o.id;return guid!=null;}
+ }
+}
+namespace ShowcaseHarness.Editor {
+ public static class PackAnalyzer {
+  public class CharacterGroup {public string Name, AssetPath; public GameObject Prefab; public bool IsFallback; public List<AnimationClip> Clips=new();}
+  public class PackAnalysis {public List<CharacterGroup> Characters=new(); public List<AnimationClip> AllClips=new();public int UpgradedMaterialCount;}
+  public static PackAnalysis Loaded;
+  public static int Fallbacks, Upgrades, Inspects;
+  static GameObject EnsureFallbackHumanoid(){Fallbacks++;return new GameObject();}
+  static bool UpgradeMaterialToUrpLit(Material m){Upgrades++;return true;}
+  static void ReleaseLoadedAssets(){}
+  /*METHODS*/
+ }
+ public static class InterpolationProbe {
+  public static string Receipt; public static int Calls;
+  public static string MeasureLibraryExact(string packId,string slug,string packName,int charIndex,string rigGuid,long rigId,string clipGuid,long clipId,PackAnalyzer.PackAnalysis inspected){Calls++;
+   if(!object.ReferenceEquals(inspected,PackAnalyzer.Loaded))throw new Exception("rescan");
+   return Receipt;
+  }
+ }
+}
+class Test {
+ internal const string rg="aa112233445566778899aabbccddeeff",cg="bb112233445566778899aabbccddeeff",rh="cc112233445566778899aabbccddeeff",ch="dd112233445566778899aabbccddeeff";
+ const long ri=4294967307,ci=-4294967303,hi=8589934585;
+ static string[] rigs={"SK_Frank_Rogue_Humanoid","SK_Frank_Rogue_Humanoid","SK_Frank_Rogue_Generic"}, clips={"Frank_Rogue_Combination_All","Frank_Rogue_Hit_All","Frank_Rogue_Combinations_All"};
+ static int pass,total;static List<string> lines=new();
+ static string[] Probe(string n)=>new[]{"-issue19Mode","probe","-issue19Pair",n,"-issue19RigGuid",rg.ToUpperInvariant(),"-issue19RigId",ri.ToString(),"-issue19ClipGuid",cg,"-issue19ClipId",ci.ToString(),"-issue19RigHash",rh,"-issue19ClipHash",ch};
+ static string[] Census(string n)=>new[]{"-issue19Mode","census","-issue19Pair",n};
+ static void Setup(int p=0){
+  var rig=new GameObject{name=rigs[p],path="rig/model",guid=rg,id=ri};
+  var clip=new AnimationClip{name=clips[p],path="clip/fbx",guid=cg,id=ci};
+  var hide=new AnimationClip{name=clips[p],path=clip.path,guid=cg,id=hi};
+  var other=new AnimationClip{name=clips[p]+"_suffix",path=clip.path,guid=cg,id=333};
+  var g=new PackAnalyzer.CharacterGroup{Name=rig.name,AssetPath=rig.path,Prefab=rig};
+  g.Clips.Add(clip);g.Clips.Add(other);
+  PackAnalyzer.Loaded=new PackAnalyzer.PackAnalysis();PackAnalyzer.Loaded.Characters.Add(g);
+  AssetDatabase.assets.Clear();AssetDatabase.assets.AddRange(new[]{clip,hide,other});
+  AssetDatabase.Saves=AssetDatabase.Mats=PackAnalyzer.Fallbacks=PackAnalyzer.Upgrades=PackAnalyzer.Inspects=InterpolationProbe.Calls=0;
+  lines.Clear();InterpolationProbe.Receipt=clip.name+" status=budget-rejected: limit\n";
+ }
+ static void Case(string label,Func<bool>b){bool ok=false;try{ok=b();}catch(Exception e){Console.WriteLine(e.Message);}total++;if(ok)pass++; Console.WriteLine((ok?"PASS ":"FAIL ")+label);}
+ static bool Execute(string[] args,bool throws,int calls){try{Issue19Batch.Execute(args,lines.Add);if(throws)return false;}catch{if(!throws)return false;}return InterpolationProbe.Calls==calls&&AssetDatabase.Saves==0&&AssetDatabase.Mats==0&&PackAnalyzer.Fallbacks==0;}
+ static string[] Change(int k,string val){var a=Probe("1");a[k]=val;return a;}
+ static int Main(){
+  for(int i=0;i<3;i++){Setup(i);string n=(i+1).ToString();Case("raw IDs census "+n,()=>Execute(Census(n),false,0)&&lines.Count==2&&lines.Any(x=>x.Contains(ci.ToString())&&x.Contains("inGroup=True"))&&lines.Any(x=>x.Contains(hi.ToString())&&x.Contains("inGroup=False")));Setup(i);Case("one exact probe "+n,()=>Execute(Probe(n),false,1)&&PackAnalyzer.Inspects==1&&lines.Count(x=>x.StartsWith("ISSUE19 BEGIN"))==1&&lines.Last().Contains("status=budget-rejected"));}
+  foreach(var t in new[]{(11,hi.ToString(),"hidden ID"),(11,unchecked((int)ci).ToString(),"low32 collision"),(7,"99","wrong rig local ID"),(5,cg,"wrong rig GUID"),(9,rg,"wrong clip GUID"),(13,ch,"stale rig hash"),(15,rh,"stale clip hash"),(5,"not-guid","malformed GUID"),(11,"-9223372036854775809","id overflow"),(1,"sniff","unknown mode"),(3,"4","bad pair")}){Setup();Case(t.Item3,()=>Execute(Change(t.Item1,t.Item2),true,0));}
+  Setup(); Case("missing IDs refused",()=>Execute(Census("1").Select(x=>x=="census"?"probe":x).ToArray(),true,0));
+  Setup();Case("duplicate flags refused",()=>Execute(Probe("1").Concat(Census("2")).ToArray(),true,0));
+  Setup();PackAnalyzer.Loaded.Characters.Add(PackAnalyzer.Loaded.Characters[0]);Case("ambiguous admitted groups",()=>Execute(Probe("1"),true,0));
+  Setup();PackAnalyzer.Loaded.Characters.Clear();Case("empty pack: no fallback or save",()=>Execute(Census("1"),true,0));
+  Setup();PackAnalyzer.Loaded.Characters[0].IsFallback=true;Case("fallback refused",()=>Execute(Census("1"),true,0));
+  Setup();PackAnalyzer.Loaded.Characters[0].Name="other";Case("wrong rig name",()=>Execute(Census("1"),true,0));
+  Setup();AssetDatabase.assets[0].guid=null;Case("unavailable local ID",()=>Execute(Census("1"),true,0));
+  Setup();InterpolationProbe.Receipt="";Case("empty report not accepted",()=>Execute(Probe("1"),true,1)&&!lines.Any(x=>x.StartsWith("ISSUE19 PROBE")));
+  Setup();Case("ordinary analyzer keeps material preparation",()=>{PackAnalyzer.AnalyzeActivePack("","","");return AssetDatabase.Saves==2&&PackAnalyzer.Upgrades==1;});
+  Setup();PackAnalyzer.Loaded.Characters.Clear();Case("ordinary empty pack keeps fallback",()=>{PackAnalyzer.AnalyzeActivePack("","","");return PackAnalyzer.Fallbacks==1&&AssetDatabase.Saves==2;});
+  Console.WriteLine($"TOTAL {pass}/{total}");return pass==total?0:1;
+ }
+}

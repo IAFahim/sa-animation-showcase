@@ -1,0 +1,28 @@
+FAIL raw IDs census 1
+FAIL one exact probe 1
+FAIL raw IDs census 2
+FAIL one exact probe 2
+FAIL raw IDs census 3
+FAIL one exact probe 3
+FAIL hidden ID
+FAIL low32 collision
+FAIL wrong rig local ID
+FAIL wrong rig GUID
+FAIL wrong clip GUID
+FAIL stale rig hash
+FAIL stale clip hash
+PASS malformed GUID
+PASS id overflow
+PASS unknown mode
+PASS bad pair
+PASS missing IDs refused
+PASS duplicate flags refused
+FAIL ambiguous admitted groups
+FAIL empty pack: no fallback or save
+FAIL fallback refused
+FAIL wrong rig name
+FAIL unavailable local ID
+FAIL empty report not accepted
+PASS ordinary analyzer keeps material preparation
+PASS ordinary empty pack keeps fallback
+TOTAL 8/27

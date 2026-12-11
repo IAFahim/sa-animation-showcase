@@ -1,0 +1,166 @@
+--- a/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
++++ b/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
+@@ -88,10 +88,37 @@
+ 
+         // Measures the shipped library path (RigBuilder bake + Sampling.At) against Unity's SampleAnimation
+         // at ProbeHz, in model space under the skeleton's top bones, and lists the worst moments per clip.
+-        public static string MeasureLibrary(string packId, string slug, string packName, int charIndex, string clipFilter)
+-        {
+-            var analysis = PackAnalyzer.AnalyzeActivePack(packId, slug, packName);
++        public static string MeasureLibrary(string packId, string slug, string packName, int charIndex, string clipFilter) =>
++            MeasureLibraryCore(packId, slug, packName, charIndex, clipFilter, null);
++
++        public static string MeasureLibraryExact(string packId, string slug, string packName, int charIndex,
++            string rigGuid, long rigId, string clipGuid, long clipId, PackAnalyzer.PackAnalysis inspected = null) =>
++            MeasureLibraryCore(packId, slug, packName, charIndex, null, (rigGuid, rigId, clipGuid, clipId), inspected);
++
++        static string MeasureLibraryCore(string packId, string slug, string packName, int charIndex, string clipFilter,
++            (string rigGuid, long rigId, string clipGuid, long clipId)? exact, PackAnalyzer.PackAnalysis inspected = null)
++        {
++            var analysis = inspected ?? (exact.HasValue ? PackAnalyzer.InspectActivePack(packId, slug, packName) : PackAnalyzer.AnalyzeActivePack(packId, slug, packName));
+             var group = analysis.Characters[charIndex];
++            AnimationClip chosen = null;
++            if (exact.HasValue)
++            {
++                var target = exact.Value;
++                if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(group.Prefab, out string rg, out long ri)
++                    || string.IsNullOrEmpty(rg) || !string.Equals(rg, target.rigGuid, StringComparison.OrdinalIgnoreCase) || ri != target.rigId)
++                    throw new InvalidOperationException("exact selection: rig identity mismatch");
++                foreach (var candidate in group.Clips)
++                {
++                    if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(candidate, out string cg, out long ci)
++                        || string.IsNullOrEmpty(cg) || !string.Equals(cg, target.clipGuid, StringComparison.OrdinalIgnoreCase) || ci != target.clipId)
++                        continue;
++                    if (chosen != null)
++                        throw new InvalidOperationException("exact selection: duplicate clip identity");
++                    chosen = candidate;
++                }
++                if (chosen == null)
++                    throw new InvalidOperationException("exact selection: clip identity unavailable in group");
++            }
+             var go = (GameObject)PrefabUtility.InstantiatePrefab(group.Prefab);
+             go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+             var builder = typeof(CharacterSetup).Assembly.GetType("SA.Editor.RigBuilder");
+@@ -110,7 +137,7 @@
+                 var rest = all.Select(t => new Local(t.localPosition, t.localRotation, t.localScale)).ToArray();
+                 var errors = new System.Collections.Generic.List<string>();
+                 var skeleton = (System.Collections.Generic.List<Transform>)Call("Skeleton", root, group.Clips.ToArray(), new SA.SkinAuthoring[0], errors);
+-                var selected = group.Clips.Where(clip => string.IsNullOrEmpty(clipFilter) || clip.name.Contains(clipFilter));
++                var selected = exact.HasValue ? new[] { chosen }.AsEnumerable() : group.Clips.Where(clip => string.IsNullOrEmpty(clipFilter) || clip.name.Contains(clipFilter));
+                 if (errors.Count != 0)
+                 {
+                     var reason = string.Join("; ", errors);
+--- /dev/null
++++ b/harness/Unity/ShowcaseHarness/Editor/Issue19Batch.cs
+@@ -0,0 +1,86 @@
++using System;
++using System.Collections.Generic;
++using System.Globalization;
++using System.Linq;
++using UnityEditor;
++using UnityEngine;
++
++namespace ShowcaseHarness.Editor
++{
++    public static class Issue19Batch
++    {
++        const string Pack = "141184", Slug = "frank-slash-pack-12-assets", Name = "Frank Slash Pack - 12 Assets";
++        static readonly string[] Rigs = { "SK_Frank_Rogue_Humanoid", "SK_Frank_Rogue_Humanoid", "SK_Frank_Rogue_Generic" };
++        static readonly string[] Clips = { "Frank_Rogue_Combination_All", "Frank_Rogue_Hit_All", "Frank_Rogue_Combinations_All" };
++
++        public static void Run()
++        {
++            var args = Environment.GetCommandLineArgs();
++            try { Execute(args, Debug.Log); }
++            catch (Exception e)
++            {
++                for (var inner = e; inner != null; inner = inner.InnerException)
++                    Debug.LogError("ISSUE19 ERROR " + inner);
++                throw;
++            }
++        }
++
++        internal static void Execute(string[] args, Action<string> emit)
++        {
++            string Arg(string key)
++            {
++                var name = "-issue19" + key;
++                var i = Array.IndexOf(args, name);
++                if (i < 0 || i + 1 >= args.Length || Array.LastIndexOf(args, name) != i)
++                    throw new ArgumentException("missing or duplicate " + name);
++                return args[i + 1];
++            }
++            long Id(string key) => long.Parse(Arg(key), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
++            string GuidArg(string key) => Guid.ParseExact(Arg(key), "N").ToString("N");
++
++            var pair = int.Parse(Arg("Pair"), NumberStyles.None, CultureInfo.InvariantCulture) - 1;
++            if ((uint)pair >= Rigs.Length) throw new ArgumentOutOfRangeException("pair");
++            var mode = Arg("Mode");
++            if (mode != "census" && mode != "probe") throw new ArgumentException("mode must be census or probe");
++            string rg = null, cg = null, rh = null, ch = null;
++            long ri = 0, ci = 0;
++            if (mode == "probe") { rg = GuidArg("RigGuid"); ri = Id("RigId"); cg = GuidArg("ClipGuid"); ci = Id("ClipId"); rh = GuidArg("RigHash"); ch = GuidArg("ClipHash"); }
++
++            var analysis = PackAnalyzer.InspectActivePack(Pack, Slug, Name);
++            var groups = analysis.Characters;
++            var matched = new List<int>();
++            var seen = 0;
++            for (int i = 0; i < groups.Count; i++)
++            {
++                var g = groups[i];
++                if (g.IsFallback || !string.Equals(g.Name, Rigs[pair], StringComparison.Ordinal)) continue;
++                if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(g.Prefab, out string rigGuid, out long rigId) || string.IsNullOrEmpty(rigGuid))
++                    throw new InvalidOperationException("rig identity unavailable");
++                foreach (var path in g.Clips.Where(c => c != null && c.name == Clips[pair]).Select(c => AssetDatabase.GetAssetPath(c)).Distinct(StringComparer.Ordinal))
++                {
++                    foreach (var c in AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>().Where(c => c.name == Clips[pair]))
++                    {
++                        if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(c, out string clipGuid, out long clipId) || string.IsNullOrEmpty(clipGuid))
++                            throw new InvalidOperationException("clip identity unavailable");
++                        var member = g.Clips.Contains(c);
++                        var rigHash = AssetDatabase.GetAssetDependencyHash(g.AssetPath).ToString();
++                        var clipHash = AssetDatabase.GetAssetDependencyHash(path).ToString();
++                        emit(FormattableString.Invariant($"ISSUE19 CANDIDATE pair={pair+1} rig={rigGuid}:{rigId} clip={clipGuid}:{clipId} inGroup={member} rigHash={rigHash} clipHash={clipHash} duration={c.length:R} fps={c.frameRate:R}"));
++                        seen++;
++                        if (mode == "probe" && member && string.Equals(rg, rigGuid, StringComparison.OrdinalIgnoreCase) && ri == rigId
++                            && string.Equals(cg, clipGuid, StringComparison.OrdinalIgnoreCase) && ci == clipId
++                            && string.Equals(rh, rigHash, StringComparison.OrdinalIgnoreCase) && string.Equals(ch, clipHash, StringComparison.OrdinalIgnoreCase))
++                            matched.Add(i);
++                    }
++                }
++            }
++            if (seen == 0) throw new InvalidOperationException("no candidate in this pack for the requested pair");
++            if (mode == "census") return;
++            if (matched.Count != 1) throw new InvalidOperationException("exact identities and dependency hashes must match one admitted pair");
++            emit(FormattableString.Invariant($"ISSUE19 BEGIN pair={pair+1} rig={rg}:{ri} clip={cg}:{ci}"));
++            var line = InterpolationProbe.MeasureLibraryExact(Pack, Slug, Name, matched[0], rg, ri, cg, ci, analysis);
++            if (string.IsNullOrWhiteSpace(line)) throw new InvalidOperationException("empty probe receipt");
++            emit("ISSUE19 PROBE " + line.TrimEnd());
++        }
++    }
++}
+--- a/harness/Unity/ShowcaseHarness/Editor/PackAnalyzer.cs
++++ b/harness/Unity/ShowcaseHarness/Editor/PackAnalyzer.cs
+@@ -50,7 +50,13 @@
+ 
+         const string FallbackDir = "Assets/ShowcaseHarness/FallbackHumanoid";
+ 
+-        public static PackAnalysis AnalyzeActivePack(string packId, string slug, string packName)
++        public static PackAnalysis AnalyzeActivePack(string packId, string slug, string packName) =>
++            AnalyzeCore(packId, slug, packName, true);
++
++        internal static PackAnalysis InspectActivePack(string packId, string slug, string packName) =>
++            AnalyzeCore(packId, slug, packName, false);
++
++        static PackAnalysis AnalyzeCore(string packId, string slug, string packName, bool prepare)
+         {
+             var analysis = new PackAnalysis { PackId = packId, Slug = slug, Name = packName };
+             const string rootDir = "Assets/ActivePack";
+@@ -393,6 +399,7 @@
+                 }
+             }
+ 
++            if (!prepare) return analysis;
+             if (analysis.Characters.Count == 0)
+             {
+                 var fallback = EnsureFallbackHumanoid();
