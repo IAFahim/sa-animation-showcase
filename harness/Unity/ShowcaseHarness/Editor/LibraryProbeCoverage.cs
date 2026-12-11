@@ -7,6 +7,9 @@ namespace ShowcaseHarness.Editor
         public static float Time(int sample, int steps, int hz, float duration) =>
             sample == steps ? duration : Math.Min(duration, sample / (float)hz);
 
+        public static bool SameDuration(float source, float baked) =>
+            source >= 0f && Finite(source) && baked == source;
+
         public static bool FiniteErrors(float rotation, float position, float linearRotation, float linearPosition) =>
             Finite(rotation) && Finite(position) && Finite(linearRotation) && Finite(linearPosition);
 
