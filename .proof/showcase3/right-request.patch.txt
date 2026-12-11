@@ -1,0 +1,114 @@
+--- a/harness/Unity/ShowcaseHarness/Runtime/ShowcaseRecorder.cs
++++ b/harness/Unity/ShowcaseHarness/Runtime/ShowcaseRecorder.cs
+@@ -93,9 +93,45 @@
+         GameObject leftSampleTarget;
+         float leftRestFocusY = 0.95f;
+ 
++        static (int slot, int count, string status, Unity.Entities.Hash128 clip, Unity.Entities.Hash128 clipRig)
++            ReadRightRequest(ReadOnlySpan<ClipAsset> assets, ClipId id)
++        {
++            if (id.IsNone) return (-1, assets.Length, "no-slot", default, default);
++            if (id.Index >= assets.Length) return (id.Index, assets.Length, "out-of-range", default, default);
++            var blob = assets[id.Index].Value;
++            return blob.IsCreated
++                ? (id.Index, assets.Length, "created", blob.Value.Id, blob.Value.RigId)
++                : (id.Index, assets.Length, "uncreated", default, default);
++        }
++
++        static void RecordRightRequest(
++            ref (int slot, int count, string status, Unity.Entities.Hash128 clip, Unity.Entities.Hash128 clipRig)? first,
++            ref int differingFrames,
++            (int slot, int count, string status, Unity.Entities.Hash128 clip, Unity.Entities.Hash128 clipRig) current)
++        {
++            if (!first.HasValue) first = current;
++            else if (!first.Value.Equals(current)) differingFrames++;
++        }
++
++        [Serializable]
++        public sealed class RightRequestReport
++        {
++            public int query_candidates_at_selection;
++            public int entity_index;
++            public int entity_version;
++            public string rig_blob_id_at_setup;
++            public int first_slot;
++            public int first_clip_buffer_count;
++            public string first_slot_status;
++            public string first_clip_blob_id;
++            public string first_clip_blob_rig_id;
++            public int request_frames_different_from_first;
++        }
++
+         [Serializable]
+         public class ClipParityReport
+         {
++            public RightRequestReport right_request;
+             public string character;
+             public string clip;
+ #if UNITY_EDITOR
+@@ -232,6 +268,7 @@
+             SkinningSystem skinning = null;
+             EntityQuery rigQuery = default;
+             Entity rigEntity = Entity.Null;
++            int selectedRigCandidates = 0;
+ 
+             for (int wait = 0; wait < 900; wait++)
+             {
+@@ -250,6 +287,7 @@
+                         if (PoseBaseOf(skinning, entities[0]) >= 0)
+                         {
+                             rigEntity = entities[0];
++                            selectedRigCandidates = entities.Length;
+                             break;
+                         }
+                     }
+@@ -318,6 +356,7 @@
+ 
+             var rigComp = em.GetComponentData<Rig>(rigEntity);
+             int boneCount = rigComp.Value.Value.Bones.Length;
++            string rightRigBlobId = rigComp.Value.Value.Id.ToString();
+             var gpuPoseArr = new float4x4[boneCount];
+             int totalRecordedFrames = 0;
+ 
+@@ -348,6 +387,8 @@
+                 long sampleCount = 0;
+                 string worstBone = BonePaths.Length > 0 ? BonePaths[0] : "";
+                 bool failureSaved = false;
++                (int slot, int count, string status, Unity.Entities.Hash128 clip, Unity.Entities.Hash128 clipRig)? firstRight = null;
++                int differingRightFrames = 0;
+                 float3 leftHipsStart = 0f;
+                 float3 rightHipsStart = 0f;
+                 float unityTravel = 0f;
+@@ -383,6 +424,8 @@
+ 
+                     var clipBuffer = em.GetBuffer<ClipAsset>(rigEntity);
+                     var clipId = Names.ClipAt(clipBuffer.AsNativeArray().AsReadOnlySpan(), c);
++                    RecordRightRequest(ref firstRight, ref differingRightFrames,
++                        ReadRightRequest(clipBuffer.AsNativeArray().AsReadOnlySpan(), clipId));
+                     var states = em.GetBuffer<ClipState>(rigEntity);
+                     states.Clear();
+                     states.Add(new ClipState
+@@ -520,6 +563,23 @@
+                     || string.IsNullOrEmpty(result.guid) || result.local_id == 0)
+                     result.status = "FAIL";
+ #endif
++                if (firstRight.HasValue)
++                {
++                    var first = firstRight.Value;
++                    result.right_request = new RightRequestReport
++                    {
++                        query_candidates_at_selection = selectedRigCandidates,
++                        entity_index = rigEntity.Index,
++                        entity_version = rigEntity.Version,
++                        rig_blob_id_at_setup = rightRigBlobId,
++                        first_slot = first.slot,
++                        first_clip_buffer_count = first.count,
++                        first_slot_status = first.status,
++                        first_clip_blob_id = first.status == "created" ? first.clip.ToString() : null,
++                        first_clip_blob_rig_id = first.status == "created" ? first.clipRig.ToString() : null,
++                        request_frames_different_from_first = differingRightFrames,
++                    };
++                }
+                 report.clips.Add(result);
+                 footGoals?.Dispose();
+                 inPlacePlayback?.Dispose();
