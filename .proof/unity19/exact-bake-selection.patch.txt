@@ -1,0 +1,50 @@
+--- a/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
++++ b/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
+@@ -88,10 +88,37 @@
+ 
+         // Measures the shipped library path (RigBuilder bake + Sampling.At) against Unity's SampleAnimation
+         // at ProbeHz, in model space under the skeleton's top bones, and lists the worst moments per clip.
+-        public static string MeasureLibrary(string packId, string slug, string packName, int charIndex, string clipFilter)
++        public static string MeasureLibrary(string packId, string slug, string packName, int charIndex, string clipFilter) =>
++            MeasureLibraryCore(packId, slug, packName, charIndex, clipFilter, null);
++
++        public static string MeasureLibraryExact(string packId, string slug, string packName, int charIndex,
++            string rigGuid, long rigId, string clipGuid, long clipId) =>
++            MeasureLibraryCore(packId, slug, packName, charIndex, null, (rigGuid, rigId, clipGuid, clipId));
++
++        static string MeasureLibraryCore(string packId, string slug, string packName, int charIndex, string clipFilter,
++            (string rigGuid, long rigId, string clipGuid, long clipId)? exact)
+         {
+             var analysis = PackAnalyzer.AnalyzeActivePack(packId, slug, packName);
+             var group = analysis.Characters[charIndex];
++            AnimationClip chosen = null;
++            if (exact.HasValue)
++            {
++                var target = exact.Value;
++                if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(group.Prefab, out string rg, out long ri)
++                    || string.IsNullOrEmpty(rg) || !string.Equals(rg, target.rigGuid, StringComparison.OrdinalIgnoreCase) || ri != target.rigId)
++                    throw new InvalidOperationException("exact selection: rig identity mismatch");
++                foreach (var candidate in group.Clips)
++                {
++                    if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(candidate, out string cg, out long ci)
++                        || string.IsNullOrEmpty(cg) || !string.Equals(cg, target.clipGuid, StringComparison.OrdinalIgnoreCase) || ci != target.clipId)
++                        continue;
++                    if (chosen != null)
++                        throw new InvalidOperationException("exact selection: duplicate clip identity");
++                    chosen = candidate;
++                }
++                if (chosen == null)
++                    throw new InvalidOperationException("exact selection: clip identity unavailable in group");
++            }
+             var go = (GameObject)PrefabUtility.InstantiatePrefab(group.Prefab);
+             go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+             var builder = typeof(CharacterSetup).Assembly.GetType("SA.Editor.RigBuilder");
+@@ -110,7 +137,7 @@
+                 var rest = all.Select(t => new Local(t.localPosition, t.localRotation, t.localScale)).ToArray();
+                 var errors = new System.Collections.Generic.List<string>();
+                 var skeleton = (System.Collections.Generic.List<Transform>)Call("Skeleton", root, group.Clips.ToArray(), new SA.SkinAuthoring[0], errors);
+-                var selected = group.Clips.Where(clip => string.IsNullOrEmpty(clipFilter) || clip.name.Contains(clipFilter));
++                var selected = exact.HasValue ? new[] { chosen }.AsEnumerable() : group.Clips.Where(clip => string.IsNullOrEmpty(clipFilter) || clip.name.Contains(clipFilter));
+                 if (errors.Count != 0)
+                 {
+                     var reason = string.Join("; ", errors);
