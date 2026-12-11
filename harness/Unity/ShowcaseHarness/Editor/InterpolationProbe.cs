@@ -148,10 +148,11 @@ namespace ShowcaseHarness.Editor
                         var sa = new SA.BonePose[count];
                         var lin = new SA.BonePose[count];
                         var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string bone, float linRot, float linPos)>();
-                        var steps = Mathf.CeilToInt(clip.length * ProbeHz);
+                        var duration = clip.length;
+                        var steps = Mathf.CeilToInt(duration * ProbeHz);
                         for (var s = 0; s <= steps; s++)
                         {
-                            var t = Mathf.Min(clip.length, s / (float)ProbeHz);
+                            var t = LibraryProbeCoverage.Time(s, steps, ProbeHz, duration);
                             // Humanoid sampling depends on the pose left by the previous sample, so each
                             // sample starts from rest like the bake's captures do.
                             for (var i = 0; i < all.Length; i++)
@@ -184,11 +185,19 @@ namespace ShowcaseHarness.Editor
                             }
                             worst.Add((rot, pos, t, bone, linRot, linPos));
                         }
+                        var (firstT, lastT) = worst.Count == 0 ? (float.NaN, float.NaN) : (worst[0].t, worst[worst.Count - 1].t);
+                        if (!LibraryProbeCoverage.IsComplete(worst.Count, steps, firstT, lastT, duration))
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=incomplete-sampling probeSamples={1}/{2} lastT={3:R} sourceDuration={4:R}\n",
+                                clip.name, worst.Count, (long)steps + 1, lastT, duration);
+                            continue;
+                        }
                         var top = worst.OrderByDescending(w => Mathf.Max(w.rot, w.pos)).Take(3).ToList();
                         sb.AppendFormat(CultureInfo.InvariantCulture, "{0} frames={1} dur={2:F4} fps={3:F1} | max sa rot={4:F3} pos={5:F3} | max lin rot={6:F3} pos={7:F3} | worst:",
                             clip.name, baked.FrameCount, baked.Duration, clip.frameRate, worst.Max(w => w.rot), worst.Max(w => w.pos), worst.Max(w => w.linRot), worst.Max(w => w.linPos));
                         foreach (var w in top)
                             sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) {2} rot={3:F3} pos={4:F3} lin={5:F3}/{6:F3};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.bone, w.rot, w.pos, w.linRot, w.linPos);
+                        sb.AppendFormat(CultureInfo.InvariantCulture, " probeSamples={0} lastT={1:R} sourceDuration={2:R}", worst.Count, lastT, duration);
                         sb.Append('\n');
                     }
                     finally

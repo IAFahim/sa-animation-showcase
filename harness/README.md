@@ -55,3 +55,13 @@ For every switch the run prints the largest frame-to-frame bone movement and acc
 - **own**: the clips' own motion a few frames either side of the switch.
 
 A switch looks natural when `sa` stays near `own` and far below `cut`. `settled offset` is how far SA ends up from the new clip once every blend has finished, and should be about zero.
+
+## Optional library interpolation probe
+
+`InterpolationProbe.MeasureLibrary` is a diagnostic separate from the release recorder. A measured row ends with `probeSamples` (completed comparisons, not distinct timestamps), `lastT`, and `sourceDuration`. Check the end time against the source duration even when the largest errors appear early. The nominal 240 Hz grid and comparison count are unchanged. An `incomplete-sampling` row carries no maxima; an uncreated or malformed bake still gets its own diagnostic.
+
+Run the endpoint and coverage check without Unity or clip assets (requires .NET 10):
+
+```sh
+dotnet run --project tools/library-probe-check/Check.csproj --artifacts-path /tmp/showcase-probe-check
+```
