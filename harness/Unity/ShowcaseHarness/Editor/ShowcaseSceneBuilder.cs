@@ -443,7 +443,7 @@ namespace ShowcaseHarness.Editor
                     name = cg.Name,
                     asset_path = cg.AssetPath ?? "",
                     is_fallback = cg.IsFallback,
-                    clips = cg.Clips.Select(c => new PlannedClipEntry { path = AssetDatabase.GetAssetPath(c), name = c.name }).ToArray(),
+                    clips = cg.Clips.Select(PlanClip).ToArray(),
                 });
             }
             // Clips no character can play, such as a rigid prop's animation, are listed rather than dropped silently.
@@ -482,20 +482,28 @@ namespace ShowcaseHarness.Editor
             if (model == null)
                 return null;
             var group = new PackAnalyzer.CharacterGroup { Name = planned.name, AssetPath = planned.asset_path, Prefab = model, IsFallback = planned.is_fallback };
-            var clipsByAssetPath = new Dictionary<string, Dictionary<string, AnimationClip>>(StringComparer.Ordinal);
+            var byGuid = new Dictionary<string, Dictionary<long, AnimationClip>>(StringComparer.Ordinal);
+            var seen = new HashSet<AnimationClip>();
             foreach (var entry in planned.clips)
             {
-                if (!clipsByAssetPath.TryGetValue(entry.path, out var clipsByName))
+                if (entry == null || string.IsNullOrEmpty(entry.guid) || entry.local_id == 0)
+                    throw new InvalidDataException("Clip plan has no asset identity. Run InspectActivePack again.");
+                if (!byGuid.TryGetValue(entry.guid, out var byId))
                 {
-                    clipsByName = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
-                    foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(entry.path))
-                        if (asset is AnimationClip clip && !clipsByName.ContainsKey(clip.name))
-                            clipsByName[clip.name] = clip;
-                    clipsByAssetPath[entry.path] = clipsByName;
+                    byId = new Dictionary<long, AnimationClip>();
+                    var path = AssetDatabase.GUIDToAssetPath(entry.guid);
+                    if (string.IsNullOrEmpty(path))
+                        throw new InvalidDataException($"Planned clip asset {entry.guid} no longer exists. Run InspectActivePack again.");
+                    foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>())
+                        if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out string guid, out long id) && guid == entry.guid)
+                            byId.Add(id, clip);
+                    byGuid.Add(entry.guid, byId);
                     PackAnalyzer.ReleaseLoadedAssets();
                 }
-                if (!clipsByName.TryGetValue(entry.name, out var found))
-                    return null;
+                if (!byId.TryGetValue(entry.local_id, out var found) || found.name != entry.name)
+                    throw new InvalidDataException($"Planned clip {entry.guid}:{entry.local_id} changed. Run InspectActivePack again.");
+                if (!seen.Add(found))
+                    throw new InvalidDataException($"Duplicate clip {entry.guid}:{entry.local_id} in plan. Run InspectActivePack again.");
                 group.Clips.Add(found);
             }
             characterCount = plan.characters.Length;
@@ -503,9 +511,18 @@ namespace ShowcaseHarness.Editor
             return group;
         }
 
+        static PlannedClipEntry PlanClip(AnimationClip clip)
+        {
+            if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out string guid, out long id) || string.IsNullOrEmpty(guid) || id == 0)
+                throw new InvalidDataException($"Clip {clip.name} has no persistent asset identity.");
+            return new PlannedClipEntry { path = AssetDatabase.GetAssetPath(clip), name = clip.name, guid = guid, local_id = id };
+        }
+
         [Serializable]
         class PlannedClipEntry
         {
+            public string guid;
+            public long local_id;
             public string path;
             public string name;
         }

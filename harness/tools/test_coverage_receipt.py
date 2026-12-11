@@ -43,6 +43,8 @@ class CoverageHandoffTests(unittest.TestCase):
         with patch.dict(os.environ, cfg):
             module = "run_pack.py" if record else "publish_pack.py"
             ns = runpy.run_path(str(TOOLS / module))["main"].__globals__
+        if record:
+            clips = [row | {"guid": "a" * 32, "local_id": i + 1} for i, row in enumerate(clips)]
         receipt = json.dumps({"pkg_id": "1", "slug": "slug", "character_index": 0,
                               "character_count": 1, "clips": clips})
 
@@ -58,7 +60,7 @@ class CoverageHandoffTests(unittest.TestCase):
         if record:
             plan = root / "Temp" / "sa" / "showcase-pack-plan.json"
             plan.parent.mkdir(parents=True)
-            plan.write_text(json.dumps({"characters": [{"clips": [{"name": c["clip"]} for c in clips]}]}))
+            plan.write_text(json.dumps({"characters": [{"clips": [{"name": c["clip"], "guid": c["guid"], "local_id": c["local_id"]} for c in clips]}]}))
             ns.update(unity_is_alive=lambda: True,
                       inspect_pack=lambda *_: {"characters": [{"index": 0, "name": "rig", "clip_count": len(clips)}],
                                               "total_clips": len(clips)},

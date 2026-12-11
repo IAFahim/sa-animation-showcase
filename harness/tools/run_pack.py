@@ -93,12 +93,33 @@ def wait_for_edit_mode(timeout_sec: float = 120.0) -> None:
     raise RuntimeError(f"Unity did not return to Edit Mode within {timeout_sec}s (last={last_err})")
 
 
+def clip_keys(rows, label):
+    if not isinstance(rows, list):
+        return None
+    keys = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        name, guid, local_id = row.get(label), row.get("guid"), row.get("local_id")
+        if (not isinstance(name, str) or not isinstance(guid, str) or not re.fullmatch(r"[0-9a-f]{32}", guid)
+                or type(local_id) is not int or local_id == 0 or not -(1 << 63) <= local_id < (1 << 63)
+                or (guid, local_id) in seen):
+            return None
+        seen.add((guid, local_id))
+        keys.append((name, guid, local_id))
+    return keys
+
+
 def recorded_clips(part_dir: pathlib.Path) -> list | None:
-    """Clip names a finished part recorded, or None if the part is unfinished."""
     report = part_dir / "report.json"
     if not ((part_dir / "done.flag").exists() and report.exists()):
         return None
-    return [c.get("clip") for c in json.loads(report.read_text(encoding="utf-8")).get("clips", [])]
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return clip_keys(data.get("clips"), "clip") if isinstance(data, dict) else None
 
 
 def reuse_parts(rec_root: pathlib.Path, planned: dict, character_count: int) -> None:
@@ -435,9 +456,11 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         print(f"[run_pack] {len(unassigned)} clip(s) no character can play: {', '.join(unassigned)}", flush=True)
 
     plan = json.loads((PROJECT / "Temp" / "sa" / "showcase-pack-plan.json").read_text(encoding="utf-8"))
-    planned_names = [[c["name"] for c in ch["clips"]] for ch in plan["characters"]]
+    planned_keys = [clip_keys(ch.get("clips"), "name") for ch in plan["characters"]]
+    if any(keys is None for keys in planned_keys):
+        raise RuntimeError("Invalid clip identity in plan. Run InspectActivePack again.")
     planned_parts = {
-        f"char{ci}-{safe_name(str(ch['name']))}" + (f"-part{k}" if len(chunks) > 1 else ""): (ci, planned_names[ci][a:b + 1])
+        f"char{ci}-{safe_name(str(ch['name']))}" + (f"-part{k}" if len(chunks) > 1 else ""): (ci, planned_keys[ci][a:b + 1])
         for ch in characters
         for ci in [int(ch["index"])]
         for chunks in [split_chunks(int(ch["clip_count"]), max_clips)]
@@ -467,7 +490,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
             part_label = f"char{ci}-{sname}" + (f"-part{k}" if len(chunks) > 1 else "")
             part_dir = rec_root / part_label
             report_path = part_dir / "report.json"
-            if resume and recorded_clips(part_dir) == planned_names[ci][start_clip:end_clip + 1]:
+            if resume and recorded_clips(part_dir) == planned_keys[ci][start_clip:end_clip + 1]:
                 print(f"[run_pack] Reusing {part_label}, recorded by an earlier run", flush=True)
             else:
                 record_part(pkg_id, slug, name, ci, start_clip, end_clip, part_dir)
@@ -481,9 +504,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
 
             expected = planned_parts[part_label][1]
             if (len(expected) != end_clip - start_clip + 1
-                    or not isinstance(clips, list)
-                    or any(not isinstance(c, dict) for c in clips)
-                    or [c.get("clip") for c in clips] != expected):
+                    or clip_keys(clips, "clip") != expected):
                 raise RuntimeError(f"Recorded clips do not match the planned order for {part_label}")
 
             failing = parity_failures(clips)

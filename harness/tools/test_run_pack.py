@@ -14,7 +14,7 @@ class PackReceiptTests(unittest.TestCase):
     def test_only_valid_ordered_receipts_reach_prepublish(self):
         def row(clip, **overrides):
             return dict(
-                clip=clip, status="PASS", max_bone_rot_deg=1, max_bone_pos_cm=1,
+                clip=clip, guid="a" * 32, local_id=ord(clip), status="PASS", max_bone_rot_deg=1, max_bone_pos_cm=1,
                 mean_bone_rot_deg=0.5, mean_bone_pos_cm=0.5,
                 mean_pixel_mad=0.1, sa_hips_travel_cm=0,
             ) | overrides
@@ -23,7 +23,11 @@ class PackReceiptTests(unittest.TestCase):
         del no_rotation["max_bone_rot_deg"]
         legacy = row("A")
         del legacy["sa_hips_travel_cm"]
+        same = [row(n) | {"clip": "Idle"} for n in ("A", "B")]
         cases = {
+            "same_name_distinct_assets": (same, True),
+            "same_name_swapped_assets": (same[::-1], False),
+            "same_name_duplicate": ([same[0], same[0]], False),
             "valid_at_boundary": ([row("A"), row("B")], True),
             "legacy_without_travel": ([legacy, row("B")], True),
             "poisoned_rotation_mean": ([row("A", mean_bone_rot_deg=float("nan")), row("B")], False),
@@ -47,7 +51,9 @@ class PackReceiptTests(unittest.TestCase):
                     record_pack = runpy.run_path(str(pathlib.Path(__file__).with_name("run_pack.py")))["record_pack"]
                 plan = root / "Temp" / "sa" / "showcase-pack-plan.json"
                 plan.parent.mkdir(parents=True)
-                plan.write_text(json.dumps({"characters": [{"clips": [{"name": "A"}, {"name": "B"}]}]}), encoding="utf-8")
+                entries = [{"name": "Idle" if name.startswith("same_name_") else n,
+                            "guid": "a" * 32, "local_id": ord(n)} for n in ("A", "B")]
+                plan.write_text(json.dumps({"characters": [{"clips": entries}]}), encoding="utf-8")
                 published = []
 
                 def record_part(*args):
