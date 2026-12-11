@@ -110,6 +110,14 @@ namespace ShowcaseHarness.Editor
                 var rest = all.Select(t => new Local(t.localPosition, t.localRotation, t.localScale)).ToArray();
                 var errors = new System.Collections.Generic.List<string>();
                 var skeleton = (System.Collections.Generic.List<Transform>)Call("Skeleton", root, group.Clips.ToArray(), new SA.SkinAuthoring[0], errors);
+                var selected = group.Clips.Where(clip => string.IsNullOrEmpty(clipFilter) || clip.name.Contains(clipFilter));
+                if (errors.Count != 0)
+                {
+                    var reason = string.Join("; ", errors);
+                    foreach (var clip in selected)
+                        sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-rig rig={1}: {2}\n", clip.name, group.Name, reason);
+                    return sb.ToString();
+                }
                 var count = skeleton.Count;
                 var parents = skeleton.Select(t => skeleton.IndexOf(t.parent)).ToArray();
                 var rigId = (Unity.Entities.Hash128)Call("RigId", root, skeleton);
@@ -117,10 +125,8 @@ namespace ShowcaseHarness.Editor
                 // the root's rest frame: world transforms relative to where the root stood before sampling.
                 var rootRestInv = root.worldToLocalMatrix;
                 var rootRestRotInv = Quaternion.Inverse(root.rotation);
-                foreach (var clip in group.Clips)
+                foreach (var clip in selected)
                 {
-                    if (!string.IsNullOrEmpty(clipFilter) && !clip.name.Contains(clipFilter))
-                        continue;
                     for (var i = 0; i < all.Length; i++)
                     {
                         all[i].localPosition = rest[i].Position; all[i].localRotation = rest[i].Rotation; all[i].localScale = rest[i].Scale;
