@@ -92,6 +92,8 @@ namespace ShowcaseHarness.Editor
                 var count = skeleton.Count;
                 var parents = skeleton.Select(t => skeleton.IndexOf(t.parent)).ToArray();
                 var rigId = (Unity.Entities.Hash128)Call("RigId", root, skeleton);
+                // Bake skeleton signature, not an avatar or importer identity.
+                var bakeRigId = rigId.IsValid ? rigId.ToString() : "unavailable";
                 // The bake folds motion of the animated root object into the top bones, so Unity is read in
                 // the root's rest frame: world transforms relative to where the root stood before sampling.
                 var rootRestInv = root.worldToLocalMatrix;
@@ -172,6 +174,7 @@ namespace ShowcaseHarness.Editor
                             sb.Append(guid).Append(':').Append(fileId.ToString(CultureInfo.InvariantCulture));
                         else
                             sb.Append("unavailable");
+                        sb.Append(" | bakeRigId=").Append(bakeRigId);
                         sb.Append('\n');
                     }
                     finally
