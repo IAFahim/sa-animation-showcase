@@ -144,11 +144,17 @@ namespace ShowcaseHarness.Editor
                                 clip.name, count, baked.FrameCount, baked.Samples.Length);
                             continue;
                         }
+                        var duration = clip.length;
+                        if (!LibraryProbeCoverage.SameDuration(duration, baked.Duration))
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-duration bakedDuration={1:R} sourceDuration={2:R}\n", clip.name, baked.Duration, duration);
+                            continue;
+                        }
                         var unity = new SA.BonePose[count];
                         var sa = new SA.BonePose[count];
                         var lin = new SA.BonePose[count];
                         var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string bone, float linRot, float linPos)>();
-                        var duration = clip.length;
+                        var lastFrame = 0f;
                         var steps = Mathf.CeilToInt(duration * ProbeHz);
                         var invalidSample = false;
                         for (var s = 0; s <= steps; s++)
@@ -162,6 +168,7 @@ namespace ShowcaseHarness.Editor
                             }
                             clip.SampleAnimation(root.gameObject, t);
                             var frame = baked.Duration > 0f ? Mathf.Clamp01(t / baked.Duration) * (baked.FrameCount - 1) : 0f;
+                            lastFrame = frame;
                             var first = Mathf.Min((int)frame, baked.FrameCount - 1);
                             var next = Mathf.Min(first + 1, baked.FrameCount - 1);
                             for (var b = 0; b < count; b++)
@@ -208,7 +215,7 @@ namespace ShowcaseHarness.Editor
                             clip.name, baked.FrameCount, baked.Duration, clip.frameRate, worst.Max(w => w.rot), worst.Max(w => w.pos), worst.Max(w => w.linRot), worst.Max(w => w.linPos));
                         foreach (var w in top)
                             sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) {2} rot={3:F3} pos={4:F3} lin={5:F3}/{6:F3};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.bone, w.rot, w.pos, w.linRot, w.linPos);
-                        sb.AppendFormat(CultureInfo.InvariantCulture, " probeSamples={0} lastT={1:R} sourceDuration={2:R}", worst.Count, lastT, duration);
+                        sb.AppendFormat(CultureInfo.InvariantCulture, " probeSamples={0} lastT={1:R} sourceDuration={2:R} bakedDuration={3:R} lastBakedFrame={4:R}", worst.Count, lastT, duration, baked.Duration, lastFrame);
                         sb.Append('\n');
                     }
                     finally
