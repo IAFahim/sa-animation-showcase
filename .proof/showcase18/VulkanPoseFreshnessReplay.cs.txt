@@ -1,0 +1,116 @@
+using System;
+using NUnit.Framework;
+using Unity.Mathematics;
+namespace Unity.Collections {
+ public enum Allocator { Temp }
+ public struct NativeArray<T> : IDisposable { internal T[] Data; public NativeArray(int n, Allocator a)=>Data=new T[n]; public NativeArray(T[] d, Allocator a)=>Data=d; public void Dispose(){} }
+}
+namespace UnityEngine.Rendering { public enum GraphicsDeviceType { Vulkan, Null } }
+namespace UnityEngine {
+ public static class SystemInfo { public static Rendering.GraphicsDeviceType graphicsDeviceType=Rendering.GraphicsDeviceType.Vulkan; public static bool supportsComputeShaders=true; }
+ public sealed class MemoryBuffer {
+  internal float4x4[] Rows=new float4x4[2];
+  public void SetData<T>(T[] src,int a,int b,int n) where T:struct=>Array.Copy(src,a,Rows,b,n);
+  public void GetData<T>(T[] dst,int a,int b,int n) where T:struct=>Array.Copy(Rows,b,dst,a,n);
+ }
+}
+namespace Unity.Mathematics {
+ public readonly record struct float3(float x,float y,float z) {public float3(float a):this(a,a,a){}}
+ public readonly record struct float4(float x,float y,float z,float w) {
+  public static float4 operator -(float4 a,float4 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z,a.w-b.w);
+  public static bool operator <=(float4 a,float b)=>a.x<=b&&a.y<=b&&a.z<=b&&a.w<=b;
+  public static bool operator >=(float4 a,float b)=>a.x>=b&&a.y>=b&&a.z>=b&&a.w>=b;
+ }
+ public readonly record struct quaternion(System.Numerics.Quaternion Value) {public static quaternion identity=>new(System.Numerics.Quaternion.Identity);}
+ public struct float4x4 {
+  internal System.Numerics.Matrix4x4 Value;
+  public static float4x4 TRS(float3 p, quaternion q,float3 s)=>new(){Value=System.Numerics.Matrix4x4.CreateScale(s.x,s.y,s.z)*System.Numerics.Matrix4x4.CreateFromQuaternion(q.Value)*System.Numerics.Matrix4x4.CreateTranslation(p.x,p.y,p.z)};
+  public float4 c0=>new(Value.M11,Value.M12,Value.M13,Value.M14); public float4 c1=>new(Value.M21,Value.M22,Value.M23,Value.M24);
+  public float4 c2=>new(Value.M31,Value.M32,Value.M33,Value.M34); public float4 c3=>new(Value.M41,Value.M42,Value.M43,Value.M44);
+ }
+ public static class math {
+  public static float4x4 mul(float4x4 a,float4x4 b)=>new(){Value=b.Value*a.Value};
+  public static bool all(bool b)=>b;
+  public static bool isfinite(float4 a)=>float.IsFinite(a.x)&&float.IsFinite(a.y)&&float.IsFinite(a.z)&&float.IsFinite(a.w);
+  public static float4 abs(float4 a)=>new(MathF.Abs(a.x),MathF.Abs(a.y),MathF.Abs(a.z),MathF.Abs(a.w));
+ }
+}
+namespace SA.Tests {
+ using System.Collections.Generic;
+ using Unity.Collections;
+ using UnityEngine;
+ public enum Wrap { Clamp }
+ public struct ClipState { public float Phase,Weight,Fade; public Wrap Wrap; }
+ public struct BonePose { public float3 Position,Scale; public quaternion Rotation; }
+ public struct Clip { public int Id; public BonePose[] Samples; }
+ public sealed class Box<T> {public T Value; public Box(T value)=>Value=value;}
+ public struct Ref<T> { readonly Box<T> box; public ref T Value=>ref box.Value; public Ref(T value)=>box=new(value); }
+ public struct ClipAsset {public Ref<Clip> Value;}
+ public struct MaskAsset { public Ref<Mask> Value; }
+ public struct Mask { public int Id; }
+ public sealed class TestRig : IDisposable {
+  public ClipAsset[] Clips; public MaskAsset[] Masks;
+  public RigRecord Value=>new(){Id=42};
+  public void Register(Registry r)=>r.Fixture=this;
+  public void Dispose(){}
+ }
+ public static class TestRigs {
+  public static TestRig Build(int frames,float duration,bool tangents,bool mirror){
+   var rig=new TestRig {Clips=new ClipAsset[2],Masks=new[]{new MaskAsset{Value=new(new Mask{Id=0})},new MaskAsset{Value=new(new Mask{Id=1})}}};
+   for(int c=0;c<2;c++){
+    var s=new BonePose[frames*2];
+    for(int f=0;f<frames;f++){
+     s[2*f]=new(){Position=new(0,0,f),Rotation=new(System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitX,0.1f*f)),Scale=new(1)};
+     s[2*f+1]=new(){Position=new(2*f*(c+1),1,0),Rotation=new(System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY,0.3f*f*(c+1))),Scale=new(1)};
+    }
+    rig.Clips[c]=new(){Value=new(new Clip{Id=c,Samples=s})};
+   }
+   return rig;
+  }
+ }
+ public struct GpuInstance {public uint BoneBase,BoneCount,MotionCount;}
+ public struct GpuSkinJob {}
+ public record struct GpuMotion(int Clip,int Frame,int Mask);
+ public static class GpuFrame {
+  public static float4x4 Identity=>new(){Value=System.Numerics.Matrix4x4.Identity};
+  public static GpuMotion Motion(ref Clip clip, in ClipState state,int samples,int mask)=>new(samples,(int)(state.Phase*4),mask);
+ }
+ public struct RigRecord { public int BoneBase,Id; }
+ public sealed class Registry {
+  public Dictionary<int,RigRecord> Rigs=new(){[42]=new()};
+  public Dictionary<int,int> ClipSamples=new(){[0]=0,[1]=1},MaskBases=new(){[0]=0,[1]=1};
+  public TestRig Fixture;
+ }
+ public sealed class Poses {public MemoryBuffer Buffer {get;}=new(); public void Reserve(int count){}}
+ public sealed class GpuPipeline : IDisposable {
+  public static string Plant="";
+  public Registry Registry=new(); public Poses Poses=new();
+  public void Execute(NativeArray<GpuInstance> i,NativeArray<GpuMotion> m,NativeArray<float4x4> p,int n,NativeArray<GpuSkinJob> j,int ns,NativeArray<BonePose> off){
+   var (clip,f,mask)=m.Data[0];
+   if(Plant=="omit-b"&&f==3)return;
+   if(Plant=="stale-b"&&f==3)f=1;
+   if(Plant=="wrong-clip"&&clip==0)clip=1;
+   if(Plant=="wrong-mask"&&mask==0)mask=1;
+   var samples=Registry.Fixture.Clips[clip].Value.Value.Samples;
+   var a=samples[2*f];var b=samples[2*f+1];
+   var root=mask==1?GpuFrame.Identity:float4x4.TRS(a.Position,a.Rotation,a.Scale);
+   Poses.Buffer.Rows[0]=root;
+   if(Plant=="missing-child")return;
+   Poses.Buffer.Rows[1]=math.mul(root,float4x4.TRS(b.Position,b.Rotation,b.Scale));
+   if(Plant=="nonfinite-child")Poses.Buffer.Rows[1].Value.M11=float.NaN;
+  }
+  public void Dispose(){}
+ }
+ internal static class Program {
+  public static int Main(){
+   var cases=new[]{"","omit-b","stale-b","wrong-clip","wrong-mask","missing-child","nonfinite-child","wrong-api"};int ok=0;
+   foreach(var p in cases){
+    GpuPipeline.Plant=p;SystemInfo.graphicsDeviceType=p=="wrong-api"?UnityEngine.Rendering.GraphicsDeviceType.Null:UnityEngine.Rendering.GraphicsDeviceType.Vulkan;
+    bool pass=true;try{new VulkanPoseFreshnessCanary().PoisonedPoseRowsMustBeOverwrittenByTheRequestedSample();}catch(AssertionException){pass=false;}
+    Console.WriteLine((p==""?"clean":p)+" "+(pass?"accepted":"rejected"));
+    if(pass==(p==""))ok++;
+   }
+   Console.WriteLine($"{ok}/{cases.Length}");return ok==cases.Length?0:1;
+  }
+ }
+}
