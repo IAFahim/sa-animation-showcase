@@ -1,0 +1,44 @@
+diff --git a/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs b/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
+--- a/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
++++ b/harness/Unity/ShowcaseHarness/Editor/InterpolationProbe.cs
+@@ -174,7 +174,7 @@
+                             sb.Append(guid).Append(':').Append(fileId.ToString(CultureInfo.InvariantCulture));
+                         else
+                             sb.Append("unavailable");
+-                        sb.Append(" | bakeRigId=").Append(bakeRigId);
++                        sb.Append(" | bakeRigId=").Append(bakeRigId).Append(" | positionMetric=affine-v1");
+                         sb.Append('\n');
+                     }
+                     finally
+@@ -190,21 +190,24 @@
+             }
+         }
+ 
+-        static SA.BonePose[] ModelSpace(SA.BonePose[] local, int[] parents)
+-        {
+-            var model = new SA.BonePose[local.Length];
++        static (Unity.Mathematics.float3 Position, Unity.Mathematics.quaternion Rotation)[] ModelSpace(SA.BonePose[] local, int[] parents)
++        {
++            var model = new (Unity.Mathematics.float3, Unity.Mathematics.quaternion)[local.Length];
++            var identity = SA.PoseAlgebra.Affine(new SA.BonePose { Rotation = Unity.Mathematics.quaternion.identity, Scale = 1f });
+             for (var b = 0; b < local.Length; b++)
+             {
+                 var chain = new System.Collections.Generic.List<int>();
+                 for (var c = b; c >= 0; c = parents[c])
+                     chain.Add(c);
+-                var pose = new SA.BonePose { Position = Unity.Mathematics.float3.zero, Rotation = Unity.Mathematics.quaternion.identity, Scale = 1f };
++                var affine = identity;
++                var rotation = Unity.Mathematics.quaternion.identity;
+                 for (var i = chain.Count - 1; i >= 0; i--)
+                 {
+                     var l = local[chain[i]];
+-                    pose = new SA.BonePose { Position = pose.Position + Unity.Mathematics.math.rotate(pose.Rotation, pose.Scale * l.Position), Rotation = Unity.Mathematics.math.mul(pose.Rotation, l.Rotation), Scale = pose.Scale * l.Scale };
+-                }
+-                model[b] = pose;
++                    affine = SA.PoseAlgebra.Mul(affine, SA.PoseAlgebra.Affine(l));
++                    rotation = Unity.Mathematics.math.mul(rotation, l.Rotation);
++                }
++                model[b] = (affine.c3, rotation);
+             }
+             return model;
+         }
