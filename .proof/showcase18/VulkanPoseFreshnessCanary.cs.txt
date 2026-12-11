@@ -1,0 +1,94 @@
+using NUnit.Framework;
+using Unity.Collections;
+using Unity.Mathematics;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SA.Tests
+{
+    public sealed class VulkanPoseFreshnessCanary
+    {
+        const float Epsilon = 5e-4f;
+
+        [Test]
+        public void PoisonedPoseRowsMustBeOverwrittenByTheRequestedSample()
+        {
+            Assert.That(SystemInfo.graphicsDeviceType, Is.EqualTo(GraphicsDeviceType.Vulkan));
+            Assert.That(SystemInfo.supportsComputeShaders, Is.True);
+            using var rig = TestRigs.Build(5, 1f, false, false);
+            using var pipeline = new GpuPipeline();
+            rig.Register(pipeline.Registry);
+            var record = pipeline.Registry.Rigs[rig.Value.Id];
+            using var instances = new NativeArray<GpuInstance>(new[]
+            {
+                new GpuInstance { BoneBase = (uint)record.BoneBase, BoneCount = 2, MotionCount = 1 }
+            }, Allocator.Temp);
+            using var noPoses = new NativeArray<float4x4>(0, Allocator.Temp);
+            using var noSkins = new NativeArray<GpuSkinJob>(0, Allocator.Temp);
+            using var noOffsets = new NativeArray<BonePose>(0, Allocator.Temp);
+            pipeline.Poses.Reserve(2);
+            var output = pipeline.Poses.Buffer;
+            var poisonA = float4x4.TRS(new float3(1000f, -2000f, 3000f), quaternion.identity, new float3(1f));
+            var poisonB = float4x4.TRS(new float3(-3000f, 2000f, -1000f), quaternion.identity, new float3(1f));
+            var poison = new[] { poisonA, poisonB };
+
+            float4x4[] Read(int clipIndex, float phase, bool dispatch, int maskIndex = 0)
+            {
+                output.SetData(poison, 0, 0, 2);
+                if (dispatch)
+                {
+                    ref var clip = ref rig.Clips[clipIndex].Value.Value;
+                    var state = new ClipState { Phase = phase, Wrap = Wrap.Clamp, Weight = 1f, Fade = 1f };
+                    var sampleBase = pipeline.Registry.ClipSamples[clip.Id];
+                    var maskBase = pipeline.Registry.MaskBases[rig.Masks[maskIndex].Value.Value.Id];
+                    var motion = GpuFrame.Motion(ref clip, state, sampleBase, maskBase);
+                    using var motions = new NativeArray<GpuMotion>(new[] { motion }, Allocator.Temp);
+                    pipeline.Execute(instances, motions, noPoses, 2, noSkins, 0, noOffsets);
+                }
+                Assert.That(pipeline.Poses.Buffer, Is.SameAs(output));
+                var rows = new float4x4[2];
+                output.GetData(rows, 0, 0, 2);
+                return rows;
+            }
+
+            float4x4[] Expected(int frame, int clipIndex = 0, bool maskRoot = false)
+            {
+                ref var clip = ref rig.Clips[clipIndex].Value.Value;
+                var root = clip.Samples[frame * 2];
+                var child = clip.Samples[frame * 2 + 1];
+                var r = maskRoot ? GpuFrame.Identity : float4x4.TRS(root.Position, root.Rotation, root.Scale);
+                var c = float4x4.TRS(child.Position, child.Rotation, child.Scale);
+                return new[] { r, math.mul(r, c) };
+            }
+
+            var expectedA = Expected(1);
+            var expectedB = Expected(3);
+            var a1 = Read(0, 0.25f, true);
+            var b = Read(0, 0.75f, true);
+            var omittedA2 = Read(0, 0.25f, false);
+            var a2 = Read(0, 0.25f, true);
+            var wrongClip = Read(1, 0.25f, true);
+            var maskedRoot = Read(0, 0.25f, true, maskIndex: 1);
+            Assert.That(Pair(a1, expectedA), Is.True, "first A");
+            Assert.That(Pair(b, expectedB), Is.True, "B");
+            Assert.That(Pair(a2, expectedA), Is.True, "second A");
+            Assert.That(Pair(a2, a1), Is.True, "return to A");
+            Assert.That(Pair(b, expectedA), Is.False, "stale B cannot pass as A");
+            Assert.That(Pair(omittedA2, poison), Is.True, "omitted dispatch left both poison rows");
+            Assert.That(Pair(omittedA2, expectedA), Is.False, "omitted dispatch cannot pass as A");
+            Assert.That(Matrix(wrongClip[0], expectedA[0]), Is.True, "wrong clip has the same root");
+            Assert.That(Pair(wrongClip, Expected(1, clipIndex: 1)), Is.True, "wrong clip was actually sampled");
+            Assert.That(Pair(wrongClip, expectedA), Is.False, "child exposes the wrong clip");
+            Assert.That(Pair(maskedRoot, Expected(1, maskRoot: true)), Is.True, "root mask was applied");
+            Assert.That(Pair(maskedRoot, expectedA), Is.False, "masked root cannot pass for full mask");
+        }
+
+        static bool Pair(float4x4[] a, float4x4[] b) => Matrix(a[0], b[0]) && Matrix(a[1], b[1]);
+
+        static bool Matrix(float4x4 a, float4x4 b) =>
+            Column(a.c0, b.c0) && Column(a.c1, b.c1) && Column(a.c2, b.c2) && Column(a.c3, b.c3);
+
+        static bool Column(float4 a, float4 b) => math.all(math.isfinite(a)) && math.all(math.isfinite(b)) &&
+            math.all(math.abs(a - b) <= Epsilon);
+    }
+}
