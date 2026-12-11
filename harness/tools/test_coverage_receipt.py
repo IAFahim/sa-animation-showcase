@@ -29,6 +29,15 @@ class CoverageHandoffTests(unittest.TestCase):
             (FULL | {"compared_bone_samples": 25}, False),
         ]
         receipts = [([ROW | counts], accepted) for counts, accepted in cases]
+        receipts.extend([
+            ([ROW | FULL | {"frame_count": 91, "expected_bone_samples": 8, "compared_bone_samples": 8}], False),
+            ([ROW | FULL | {"frame_count": 91, "expected_bone_samples": 727, "compared_bone_samples": 727}], False),
+            ([ROW | FULL | {"frame_count": 91, "expected_bone_samples": 728, "compared_bone_samples": 728}], True),
+            ([ROW | FULL | {"frame_count": 0}], False),
+            ([ROW | FULL | {"frame_count": True}], False),
+            ([ROW | FULL | {"frame_count": 3.0}], False),
+            ([{key: value for key, value in (ROW | FULL).items() if key != "frame_count"}], False),
+        ])
         receipts.append(([ROW | FULL, ROW | {"clip": "run"}], False))
         receipts.append(([ROW | FULL, ROW | FULL | {"clip": "run"}], True))
         for clips, accepted in receipts:

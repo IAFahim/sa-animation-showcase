@@ -16,8 +16,10 @@ def valid_clip(row, coverage_required):
     if not coverage_required:
         return True
     expected, compared, invalid = (row.get(key) for key in COVERAGE)
+    frames = row.get("frame_count")
     return (all(type(n) is int for n in (expected, compared, invalid))
-            and expected > 0 and expected == compared and invalid == 0)
+            and type(frames) is int and frames > 0 and expected >= frames
+            and expected % frames == 0 and expected == compared and invalid == 0)
 
 
 def parity_failures(clips):
