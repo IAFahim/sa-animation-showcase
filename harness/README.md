@@ -55,3 +55,13 @@ For every switch the run prints the largest frame-to-frame bone movement and acc
 - **own**: the clips' own motion a few frames either side of the switch.
 
 A switch looks natural when `sa` stays near `own` and far below `cut`. `settled offset` is how far SA ends up from the new clip once every blend has finished, and should be about zero.
+
+## Optional library interpolation probe
+
+`InterpolationProbe.MeasureLibrary` is a diagnostic separate from the release recorder. A measured row ends with `probeSamples` (completed comparisons, not distinct timestamps), `lastT`, `sourceDuration`, `bakedDuration`, and `lastBakedFrame` (the last fractional frame requested from the sampler; zero for a zero-length clip). The pinned baker copies the source duration exactly. An `invalid-duration` row means the source clock was invalid or the baked clock did not match; there are no maxima for that clip. An `invalid-rig` row reports the library’s skeleton validation error for the selected character and does not attempt a bake. Skeleton construction uses the whole character clip group even when the output is filtered, so a rig error is not attributed to an individual clip. The nominal 240 Hz grid and comparison count are unchanged. An `invalid-comparison` row gives the first failing sample and zero-based bone index when a rotation or position error is non-finite. Neither that row nor an `incomplete-sampling` row carries maxima; an uncreated or malformed bake still gets its own diagnostic.
+
+Run the endpoint and coverage check without Unity or clip assets (requires .NET 10):
+
+```sh
+dotnet run --project tools/library-probe-check/Check.csproj --artifacts-path /tmp/showcase-probe-check
+```
