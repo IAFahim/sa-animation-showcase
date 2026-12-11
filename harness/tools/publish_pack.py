@@ -181,6 +181,8 @@ def validate_video_stream(stream_info: dict, mp4_path: pathlib.Path) -> None:
 
 
 def publish_all(pkg_id: str, slug: str, name: str, pub_dir: pathlib.Path) -> dict:
+    if (pub_dir / ".record-in-progress").exists():
+        raise RuntimeError("Pack recording is incomplete; finish recording before publishing")
     report_files = sorted(pub_dir.glob("*_parity_report.json"))
     if not report_files:
         raise RuntimeError(f"No *_parity_report.json files found in {pub_dir}")

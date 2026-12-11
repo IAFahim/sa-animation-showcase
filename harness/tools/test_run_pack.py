@@ -59,7 +59,7 @@ class PackReceiptTests(unittest.TestCase):
                 def record_part(*args):
                     part = args[-1]
                     part.mkdir(parents=True)
-                    (part / "report.json").write_text(json.dumps({"clips": clips}), encoding="utf-8")
+                    (part / "report.json").write_text(json.dumps({"character_name": "rig", "clips": clips}), encoding="utf-8")
 
                 def prepublish(args):
                     published.append(args)

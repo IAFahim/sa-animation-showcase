@@ -54,8 +54,10 @@ class CoverageHandoffTests(unittest.TestCase):
             ns = runpy.run_path(str(TOOLS / module))["main"].__globals__
         if record:
             clips = [row | {"guid": "a" * 32, "local_id": i + 1} for i, row in enumerate(clips)]
-        receipt = json.dumps({"pkg_id": "1", "slug": "slug", "character_index": 0,
-                              "character_count": 1, "clips": clips})
+        data = {"pkg_id": "1", "slug": "slug", "character_index": 0, "character_count": 1, "clips": clips}
+        if record:
+            data["character_name"] = "rig"
+        receipt = json.dumps(data)
 
         def hit_packaging(*args):
             raise StopIteration("packaging sentinel")
