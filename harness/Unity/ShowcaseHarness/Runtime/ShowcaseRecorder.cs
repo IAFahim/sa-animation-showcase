@@ -98,6 +98,10 @@ namespace ShowcaseHarness
         {
             public string character;
             public string clip;
+#if UNITY_EDITOR
+            public string guid;
+            public long local_id;
+#endif
             public bool foot_ik;
             public float duration_sec;
             public int frame_count;
@@ -490,7 +494,7 @@ namespace ShowcaseHarness
                 }
 
                 bool pass = maxRot <= 1.0f && maxPos <= 1.0f && saTravel <= 1.0f;
-                report.clips.Add(new ClipParityReport
+                var result = new ClipParityReport
                 {
                     character = CharacterName,
                     clip = clipLabel,
@@ -510,7 +514,13 @@ namespace ShowcaseHarness
                     max_height_gap_cm = maxHeightGap,
                     mean_pixel_mad = madCount > 0 ? (float)(madSum / madCount) : 0f,
                     status = pass ? "PASS" : "FAIL",
-                });
+                };
+#if UNITY_EDITOR
+                if (!UnityEditor.AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out result.guid, out result.local_id)
+                    || string.IsNullOrEmpty(result.guid) || result.local_id == 0)
+                    result.status = "FAIL";
+#endif
+                report.clips.Add(result);
                 footGoals?.Dispose();
                 inPlacePlayback?.Dispose();
             }
