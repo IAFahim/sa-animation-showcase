@@ -150,6 +150,7 @@ namespace ShowcaseHarness.Editor
                         var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string bone, float linRot, float linPos)>();
                         var duration = clip.length;
                         var steps = Mathf.CeilToInt(duration * ProbeHz);
+                        var invalidSample = false;
                         for (var s = 0; s <= steps; s++)
                         {
                             var t = LibraryProbeCoverage.Time(s, steps, ProbeHz, duration);
@@ -178,13 +179,23 @@ namespace ShowcaseHarness.Editor
                             {
                                 var r = Angle(mu[b].Rotation, ms[b].Rotation);
                                 var p = Unity.Mathematics.math.distance(mu[b].Position, ms[b].Position) * 100f;
+                                var lr = Angle(mu[b].Rotation, ml[b].Rotation);
+                                var lp = Unity.Mathematics.math.distance(mu[b].Position, ml[b].Position) * 100f;
+                                if (!LibraryProbeCoverage.FiniteErrors(r, p, lr, lp))
+                                {
+                                    sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-comparison sample={1} t={2:R} bone={3} saRot={4:R} saPos={5:R} linRot={6:R} linPos={7:R}\n", clip.name, s, t, b, r, p, lr, lp);
+                                    invalidSample = true;
+                                    break;
+                                }
                                 if (r > rot) { rot = r; bone = skeleton[b].name; }
                                 pos = Mathf.Max(pos, p);
-                                linRot = Mathf.Max(linRot, Angle(mu[b].Rotation, ml[b].Rotation));
-                                linPos = Mathf.Max(linPos, Unity.Mathematics.math.distance(mu[b].Position, ml[b].Position) * 100f);
+                                linRot = Mathf.Max(linRot, lr);
+                                linPos = Mathf.Max(linPos, lp);
                             }
+                            if (invalidSample) break;
                             worst.Add((rot, pos, t, bone, linRot, linPos));
                         }
+                        if (invalidSample) continue;
                         var (firstT, lastT) = worst.Count == 0 ? (float.NaN, float.NaN) : (worst[0].t, worst[worst.Count - 1].t);
                         if (!LibraryProbeCoverage.IsComplete(worst.Count, steps, firstT, lastT, duration))
                         {
@@ -235,7 +246,11 @@ namespace ShowcaseHarness.Editor
         static float Angle(Unity.Mathematics.quaternion a, Unity.Mathematics.quaternion b)
         {
             var r = Unity.Mathematics.math.mul(Unity.Mathematics.math.conjugate(a), b).value;
-            return Unity.Mathematics.math.degrees(2f * Unity.Mathematics.math.atan2(Unity.Mathematics.math.length(r.xyz), Unity.Mathematics.math.abs(r.w)));
+            var vectorLength = Unity.Mathematics.math.length(r.xyz);
+            var scalarMagnitude = Unity.Mathematics.math.abs(r.w);
+            return LibraryProbeCoverage.ValidAngleParts(vectorLength, scalarMagnitude)
+                ? Unity.Mathematics.math.degrees(2f * Unity.Mathematics.math.atan2(vectorLength, scalarMagnitude))
+                : float.NaN;
         }
 
         readonly struct Local

@@ -58,7 +58,7 @@ A switch looks natural when `sa` stays near `own` and far below `cut`. `settled 
 
 ## Optional library interpolation probe
 
-`InterpolationProbe.MeasureLibrary` is a diagnostic separate from the release recorder. A measured row ends with `probeSamples` (completed comparisons, not distinct timestamps), `lastT`, and `sourceDuration`. Check the end time against the source duration even when the largest errors appear early. The nominal 240 Hz grid and comparison count are unchanged. An `incomplete-sampling` row carries no maxima; an uncreated or malformed bake still gets its own diagnostic.
+`InterpolationProbe.MeasureLibrary` is a diagnostic separate from the release recorder. A measured row ends with `probeSamples` (completed comparisons, not distinct timestamps), `lastT`, and `sourceDuration`. Check the end time against the source duration even when the largest errors appear early. The nominal 240 Hz grid and comparison count are unchanged. An `invalid-comparison` row gives the first failing sample and zero-based bone index when a rotation or position error is non-finite. Neither that row nor an `incomplete-sampling` row carries maxima; an uncreated or malformed bake still gets its own diagnostic.
 
 Run the endpoint and coverage check without Unity or clip assets (requires .NET 10):
 

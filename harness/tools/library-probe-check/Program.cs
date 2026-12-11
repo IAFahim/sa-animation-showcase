@@ -16,7 +16,21 @@ foreach (var length in new[] { BitConverter.Int32BitsToSingle(1112291192), 51.5f
     Require(!LibraryProbeCoverage.IsComplete(steps + 1, steps, first, 9599f / hz, length), "wrong endpoint");
     Require(!LibraryProbeCoverage.IsComplete(steps + 1, steps, 1f / hz, last, length), "wrong start");
 }
-Console.WriteLine("PASS: five source durations, unchanged interior grid, and incomplete-coverage controls.");
+Require(LibraryProbeCoverage.ValidAngleParts(1f, 0f), "half-turn");
+Require(LibraryProbeCoverage.ValidAngleParts(0f, 1f), "identity");
+Require(!LibraryProbeCoverage.ValidAngleParts(0f, 0f), "undefined zero quaternion");
+Require(!LibraryProbeCoverage.ValidAngleParts(float.PositiveInfinity, float.PositiveInfinity), "atan2 hides infinities");
+Require(!LibraryProbeCoverage.ValidAngleParts(1f, float.PositiveInfinity), "infinite scalar");
+Require(!LibraryProbeCoverage.ValidAngleParts(float.PositiveInfinity, 1f), "infinite vector");
+Require(LibraryProbeCoverage.FiniteErrors(0f, float.Epsilon, 90f, float.MaxValue), "finite error magnitudes");
+foreach (var invalid in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+{
+    Require(!LibraryProbeCoverage.FiniteErrors(invalid, 0f, 0f, 0f), "invalid sampled rotation");
+    Require(!LibraryProbeCoverage.FiniteErrors(0f, invalid, 0f, 0f), "invalid sampled position");
+    Require(!LibraryProbeCoverage.FiniteErrors(0f, 0f, invalid, 0f), "invalid linear rotation");
+    Require(!LibraryProbeCoverage.FiniteErrors(0f, 0f, 0f, invalid), "invalid linear position");
+}
+Console.WriteLine("PASS: five source durations, unchanged interior grid, coverage and non-finite comparison controls.");
 
 static void Require(bool condition, string test)
 {
