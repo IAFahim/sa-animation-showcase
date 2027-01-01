@@ -65,6 +65,27 @@ namespace ShowcaseHarness.Editor
             }
         }
 
+        static Unity.Entities.BlobAssetReference<SA.Clip> BakeForLibraryProbe(Type builder, object[] arguments, out string rejection)
+        {
+            var methods = builder.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var method = methods.SingleOrDefault(m => m.Name == "BuildClipWithBudget" && m.GetParameters().Length > arguments.Length &&
+                m.GetParameters()[arguments.Length].IsOut);
+            var hasBudget = method != null;
+            method ??= methods.Single(m => m.Name == "BuildClip" && m.GetParameters().Length >= arguments.Length);
+            var inputs = method.GetParameters().Select((p, i) => i < arguments.Length ? arguments[i] :
+                hasBudget && i == arguments.Length ? null : p.DefaultValue).ToArray();
+            var blob = (Unity.Entities.BlobAssetReference<SA.Clip>)method.Invoke(null, inputs);
+            rejection = null;
+            if (!blob.IsCreated && hasBudget)
+            {
+                var budget = inputs[arguments.Length];
+                var budgetType = budget?.GetType();
+                if (budgetType?.GetProperty("Fits")?.GetValue(budget) is bool fits && !fits)
+                    rejection = budgetType.GetMethod("Rejection", new[] { typeof(AnimationClip) })?.Invoke(budget, new[] { arguments[2] }) as string;
+            }
+            return blob;
+        }
+
         // Measures the shipped library path (RigBuilder bake + Sampling.At) against Unity's SampleAnimation
         // at ProbeHz, in model space under the skeleton's top bones, and lists the worst moments per clip.
         public static string MeasureLibrary(string packId, string slug, string packName, int charIndex, string clipFilter)
@@ -89,35 +110,65 @@ namespace ShowcaseHarness.Editor
                 var rest = all.Select(t => new Local(t.localPosition, t.localRotation, t.localScale)).ToArray();
                 var errors = new System.Collections.Generic.List<string>();
                 var skeleton = (System.Collections.Generic.List<Transform>)Call("Skeleton", root, group.Clips.ToArray(), new SA.SkinAuthoring[0], errors);
+                var selected = group.Clips.Where(clip => string.IsNullOrEmpty(clipFilter) || clip.name.Contains(clipFilter));
+                if (errors.Count != 0)
+                {
+                    var reason = string.Join("; ", errors);
+                    foreach (var clip in selected)
+                        sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-rig rig={1}: {2}\n", clip.name, group.Name, reason);
+                    return sb.ToString();
+                }
                 var count = skeleton.Count;
                 var parents = skeleton.Select(t => skeleton.IndexOf(t.parent)).ToArray();
                 var order = ParentOrder(parents);
                 var rigId = (Unity.Entities.Hash128)Call("RigId", root, skeleton);
+                // Bake skeleton signature, not an avatar or importer identity.
+                var bakeRigId = rigId.IsValid ? rigId.ToString() : "unavailable";
                 // The bake folds motion of the animated root object into the top bones, so Unity is read in
                 // the root's rest frame: world transforms relative to where the root stood before sampling.
                 var rootRestInv = root.worldToLocalMatrix;
                 var rootRestRotInv = Quaternion.Inverse(root.rotation);
-                foreach (var clip in group.Clips)
+                foreach (var clip in selected)
                 {
-                    if (!string.IsNullOrEmpty(clipFilter) && !clip.name.Contains(clipFilter))
-                        continue;
                     for (var i = 0; i < all.Length; i++)
                     {
                         all[i].localPosition = rest[i].Position; all[i].localRotation = rest[i].Rotation; all[i].localScale = rest[i].Scale;
                     }
                     var key = (Unity.Entities.Hash128)Call("ClipKey", root, clip, 0f, rigId);
-                    var blob = (Unity.Entities.BlobAssetReference<SA.Clip>)Call("BuildClip", root, skeleton, clip, 0f, rigId, key);
+                    var blob = BakeForLibraryProbe(builder, new object[] { root, skeleton, clip, 0f, rigId, key }, out var rejection);
+                    if (!blob.IsCreated)
+                    {
+                        if (string.IsNullOrEmpty(rejection))
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=not-created (no budget diagnostic)\n", clip.name);
+                        else
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=budget-rejected: {1}\n", clip.name, rejection);
+                        continue;
+                    }
                     try
                     {
                         ref var baked = ref blob.Value;
+                        if (count == 0 || baked.FrameCount < 2 || baked.Samples.Length != (long)count * baked.FrameCount)
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-bake bones={1} frames={2} samples={3}\n",
+                                clip.name, count, baked.FrameCount, baked.Samples.Length);
+                            continue;
+                        }
+                        var duration = clip.length;
+                        if (!LibraryProbeCoverage.SameDuration(duration, baked.Duration))
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-duration bakedDuration={1:R} sourceDuration={2:R}\n", clip.name, baked.Duration, duration);
+                            continue;
+                        }
                         var unity = new SA.BonePose[count];
                         var sa = new SA.BonePose[count];
                         var lin = new SA.BonePose[count];
-                        var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string bone, float linRot, float linPos)>();
-                        var steps = Mathf.CeilToInt(clip.length * ProbeHz);
+                        var worst = new System.Collections.Generic.List<(float rot, float pos, float t, string rotBone, string posBone, int rotIndex, int posIndex, float linRot, float linPos)>();
+                        var lastFrame = 0f;
+                        var steps = Mathf.CeilToInt(duration * ProbeHz);
+                        var invalidSample = false;
                         for (var s = 0; s <= steps; s++)
                         {
-                            var t = Mathf.Min(clip.length, s / (float)ProbeHz);
+                            var t = LibraryProbeCoverage.Time(s, steps, ProbeHz, duration);
                             // Humanoid sampling depends on the pose left by the previous sample, so each
                             // sample starts from rest like the bake's captures do.
                             for (var i = 0; i < all.Length; i++)
@@ -126,6 +177,7 @@ namespace ShowcaseHarness.Editor
                             }
                             clip.SampleAnimation(root.gameObject, t);
                             var frame = baked.Duration > 0f ? Mathf.Clamp01(t / baked.Duration) * (baked.FrameCount - 1) : 0f;
+                            lastFrame = frame;
                             var first = Mathf.Min((int)frame, baked.FrameCount - 1);
                             var next = Mathf.Min(first + 1, baked.FrameCount - 1);
                             for (var b = 0; b < count; b++)
@@ -138,23 +190,60 @@ namespace ShowcaseHarness.Editor
                             var ms = ModelSpace(sa, parents, order);
                             var ml = ModelSpace(lin, parents, order);
                             float rot = 0f, pos = 0f, linRot = 0f, linPos = 0f;
-                            var bone = "";
+                            string rotBone = "", posBone = "";
+                            int rotIndex = -1, posIndex = -1;
                             for (var b = 0; b < count; b++)
                             {
                                 var r = Angle(mu[b].Rotation, ms[b].Rotation);
                                 var p = Unity.Mathematics.math.distance(mu[b].Position, ms[b].Position) * 100f;
-                                if (r > rot) { rot = r; bone = skeleton[b].name; }
-                                pos = Mathf.Max(pos, p);
-                                linRot = Mathf.Max(linRot, Angle(mu[b].Rotation, ml[b].Rotation));
-                                linPos = Mathf.Max(linPos, Unity.Mathematics.math.distance(mu[b].Position, ml[b].Position) * 100f);
+                                var lr = Angle(mu[b].Rotation, ml[b].Rotation);
+                                var lp = Unity.Mathematics.math.distance(mu[b].Position, ml[b].Position) * 100f;
+                                if (!LibraryProbeCoverage.FiniteErrors(r, p, lr, lp))
+                                {
+                                    sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=invalid-comparison sample={1} t={2:R} bone={3} saRot={4:R} saPos={5:R} linRot={6:R} linPos={7:R}\n", clip.name, s, t, b, r, p, lr, lp);
+                                    invalidSample = true;
+                                    break;
+                                }
+                                if (r > rot) { rot = r; rotBone = skeleton[b].name; rotIndex = b; }
+                                var nextPos = Mathf.Max(pos, p);
+                                if (!nextPos.Equals(pos))
+                                {
+                                    posIndex = nextPos > 0f ? b : -1;
+                                    posBone = posIndex >= 0 ? skeleton[posIndex].name : "";
+                                }
+                                pos = nextPos;
+                                linRot = Mathf.Max(linRot, lr);
+                                linPos = Mathf.Max(linPos, lp);
                             }
-                            worst.Add((rot, pos, t, bone, linRot, linPos));
+                            if (invalidSample) break;
+                            worst.Add((rot, pos, t, rotBone, posBone, rotIndex, posIndex, linRot, linPos));
                         }
+                        if (invalidSample) continue;
+                        var (firstT, lastT) = worst.Count == 0 ? (float.NaN, float.NaN) : (worst[0].t, worst[worst.Count - 1].t);
+                        if (!LibraryProbeCoverage.IsComplete(worst.Count, steps, firstT, lastT, duration))
+                        {
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "{0} status=incomplete-sampling probeSamples={1}/{2} lastT={3:R} sourceDuration={4:R}\n",
+                                clip.name, worst.Count, (long)steps + 1, lastT, duration);
+                            continue;
+                        }
+                        var maxRot = worst.Max(w => w.rot);
+                        var maxPos = worst.Max(w => w.pos);
+                        var rotPeak = worst.First(w => w.rot.Equals(maxRot));
+                        var posPeak = worst.First(w => w.pos.Equals(maxPos));
                         var top = worst.OrderByDescending(w => Mathf.Max(w.rot, w.pos)).Take(3).ToList();
-                        sb.AppendFormat(CultureInfo.InvariantCulture, "{0} frames={1} dur={2:F4} fps={3:F1} | max sa rot={4:F3} pos={5:F3} | max lin rot={6:F3} pos={7:F3} | worst:",
-                            clip.name, baked.FrameCount, baked.Duration, clip.frameRate, worst.Max(w => w.rot), worst.Max(w => w.pos), worst.Max(w => w.linRot), worst.Max(w => w.linPos));
+                        sb.AppendFormat(CultureInfo.InvariantCulture, "{0} frames={1} dur={2:F4} fps={3:F1} | max sa rot={4:F3} pos={5:F3} | max lin rot={6:F3} pos={7:F3} | peaks: rotBone={8} rotT={9:F4} posBone={10} posT={11:F4} rotIndex={12} posIndex={13} | worst:",
+                            clip.name, baked.FrameCount, baked.Duration, clip.frameRate, maxRot, maxPos, worst.Max(w => w.linRot), worst.Max(w => w.linPos),
+                            rotPeak.rotBone, rotPeak.t, posPeak.posBone, posPeak.t, rotPeak.rotIndex, posPeak.posIndex);
                         foreach (var w in top)
-                            sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) {2} rot={3:F3} pos={4:F3} lin={5:F3}/{6:F3};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.bone, w.rot, w.pos, w.linRot, w.linPos);
+                            sb.AppendFormat(CultureInfo.InvariantCulture, " t={0:F4}(f{1:F2}) rotBone={2} rot={3:F3} posBone={4} pos={5:F3} lin={6:F3}/{7:F3} rotIndex={8} posIndex={9};", w.t, baked.Duration > 0f ? w.t / baked.Duration * (baked.FrameCount - 1) : 0f, w.rotBone, w.rot, w.posBone, w.pos, w.linRot, w.linPos, w.rotIndex, w.posIndex);
+                        sb.AppendFormat(CultureInfo.InvariantCulture, " probeSamples={0} lastT={1:R} sourceDuration={2:R} bakedDuration={3:R} lastBakedFrame={4:R}", worst.Count, lastT, duration, baked.Duration, lastFrame);
+                        sb.Append(" | clipId=");
+                        if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out string guid, out long fileId)
+                            && !string.IsNullOrEmpty(guid) && fileId != 0)
+                            sb.Append(guid).Append(':').Append(fileId.ToString(CultureInfo.InvariantCulture));
+                        else
+                            sb.Append("unavailable");
+                        sb.Append(" | bakeRigId=").Append(bakeRigId);
                         sb.Append('\n');
                     }
                     finally
@@ -201,7 +290,11 @@ namespace ShowcaseHarness.Editor
         static float Angle(Unity.Mathematics.quaternion a, Unity.Mathematics.quaternion b)
         {
             var r = Unity.Mathematics.math.mul(Unity.Mathematics.math.conjugate(a), b).value;
-            return Unity.Mathematics.math.degrees(2f * Unity.Mathematics.math.atan2(Unity.Mathematics.math.length(r.xyz), Unity.Mathematics.math.abs(r.w)));
+            var vectorLength = Unity.Mathematics.math.length(r.xyz);
+            var scalarMagnitude = Unity.Mathematics.math.abs(r.w);
+            return LibraryProbeCoverage.ValidAngleParts(vectorLength, scalarMagnitude)
+                ? Unity.Mathematics.math.degrees(2f * Unity.Mathematics.math.atan2(vectorLength, scalarMagnitude))
+                : float.NaN;
         }
 
         readonly struct Local
