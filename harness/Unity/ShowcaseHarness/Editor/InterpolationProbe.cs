@@ -120,6 +120,7 @@ namespace ShowcaseHarness.Editor
                 }
                 var count = skeleton.Count;
                 var parents = skeleton.Select(t => skeleton.IndexOf(t.parent)).ToArray();
+                var order = ParentOrder(parents);
                 var rigId = (Unity.Entities.Hash128)Call("RigId", root, skeleton);
                 // Bake skeleton signature, not an avatar or importer identity.
                 var bakeRigId = rigId.IsValid ? rigId.ToString() : "unavailable";
@@ -186,8 +187,8 @@ namespace ShowcaseHarness.Editor
                                 lin[b] = SA.PoseAlgebra.Lerp(baked.Samples[first * count + b], baked.Samples[next * count + b], frame - first);
                             }
                             var mu = unity;
-                            var ms = ModelSpace(sa, parents);
-                            var ml = ModelSpace(lin, parents);
+                            var ms = ModelSpace(sa, parents, order);
+                            var ml = ModelSpace(lin, parents, order);
                             float rot = 0f, pos = 0f, linRot = 0f, linPos = 0f;
                             string rotBone = "", posBone = "";
                             int rotIndex = -1, posIndex = -1;
@@ -258,23 +259,32 @@ namespace ShowcaseHarness.Editor
             }
         }
 
-        static SA.BonePose[] ModelSpace(SA.BonePose[] local, int[] parents)
+        static int[] ParentOrder(int[] parents)
         {
-            var model = new SA.BonePose[local.Length];
-            for (var b = 0; b < local.Length; b++)
+            int Depth(int b)
             {
-                var chain = new System.Collections.Generic.List<int>();
-                for (var c = b; c >= 0; c = parents[c])
-                    chain.Add(c);
-                var pose = new SA.BonePose { Position = Unity.Mathematics.float3.zero, Rotation = Unity.Mathematics.quaternion.identity, Scale = 1f };
-                for (var i = chain.Count - 1; i >= 0; i--)
+                int d = 0;
+                while (parents[b] >= 0)
                 {
-                    var l = local[chain[i]];
-                    pose = new SA.BonePose { Position = pose.Position + Unity.Mathematics.math.rotate(pose.Rotation, pose.Scale * l.Position), Rotation = Unity.Mathematics.math.mul(pose.Rotation, l.Rotation), Scale = pose.Scale * l.Scale };
+                    b = parents[b];
+                    if (++d >= parents.Length)
+                        throw new InvalidOperationException("Cyclic skeleton.");
                 }
-                model[b] = pose;
+                return d;
             }
-            return model;
+            return Enumerable.Range(0, parents.Length).OrderBy(Depth).ToArray();
+        }
+
+        static SA.BonePose[] ModelSpace(SA.BonePose[] local, int[] parents, int[] order)
+        {
+            var identity = new SA.BonePose { Position = Unity.Mathematics.float3.zero, Rotation = Unity.Mathematics.quaternion.identity, Scale = 1f };
+            foreach (var b in order)
+            {
+                var pose = parents[b] < 0 ? identity : local[parents[b]];
+                var l = local[b];
+                local[b] = new SA.BonePose { Position = pose.Position + Unity.Mathematics.math.rotate(pose.Rotation, pose.Scale * l.Position), Rotation = Unity.Mathematics.math.mul(pose.Rotation, l.Rotation), Scale = pose.Scale * l.Scale };
+            }
+            return local;
         }
 
         static float Angle(Unity.Mathematics.quaternion a, Unity.Mathematics.quaternion b)
