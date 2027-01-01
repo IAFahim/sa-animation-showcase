@@ -7,7 +7,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from collections import Counter
+
+from parity_receipt import parity_failures
 
 PROJECT = pathlib.Path(os.environ["SA_SHOWCASE_PROJECT"])
 REC_DIR = pathlib.Path(os.environ.get("SA_REC_DIR", pathlib.Path.home() / ".cache" / "sa-rec"))  # on disk: /tmp is RAM on this machine
@@ -91,33 +95,64 @@ def wait_for_edit_mode(timeout_sec: float = 120.0) -> None:
     raise RuntimeError(f"Unity did not return to Edit Mode within {timeout_sec}s (last={last_err})")
 
 
-def recorded_clips(part_dir: pathlib.Path) -> list | None:
-    """Clip names a finished part recorded, or None if the part is unfinished."""
+def clip_keys(rows, label):
+    if not isinstance(rows, list):
+        return None
+    keys = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        name, guid, local_id = row.get(label), row.get("guid"), row.get("local_id")
+        if (not isinstance(name, str) or not isinstance(guid, str) or not re.fullmatch(r"[0-9a-f]{32}", guid)
+                or type(local_id) is not int or local_id == 0 or not -(1 << 63) <= local_id < (1 << 63)
+                or (guid, local_id) in seen):
+            return None
+        seen.add((guid, local_id))
+        keys.append((name, guid, local_id))
+    return keys
+
+
+def recorded_part(part_dir: pathlib.Path) -> tuple[str, tuple] | None:
     report = part_dir / "report.json"
     if not ((part_dir / "done.flag").exists() and report.exists()):
         return None
-    return [c.get("clip") for c in json.loads(report.read_text(encoding="utf-8")).get("clips", [])]
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or not isinstance(raw := data.get("character_name"), str) or not raw:
+        return None
+    clips = clip_keys(data.get("clips"), "clip")
+    return (raw, tuple(clips)) if clips is not None else None
 
 
-def reuse_parts(rec_root: pathlib.Path, planned: dict, character_count: int) -> None:
+def reuse_parts(rec_root: pathlib.Path, planned: dict, character_count: int) -> set[str]:
     """Give every finished part the label the current plan uses for it, and drop the rest.
 
-    A part is the same recording wherever it sits when its character name and clip list are
-    unchanged, so a plan that renumbers characters moves parts instead of re-recording them.
+    Match the raw character label and ordered clips, not just the directory spelling.
+    Ambiguous label-and-clip matches are re-recorded; even a unique match is not native asset identity.
     """
     parked = rec_root / ".reuse"
     if parked.exists():
         shutil.rmtree(parked)
     parked.mkdir()
-    finished = {}
+    targets = Counter((label.partition("-")[2], receipt) for label, (_, receipt) in planned.items())
+    finished, ambiguous, reused = {}, set(), set()
     for d in sorted(p for p in rec_root.glob("char*") if p.is_dir()):
-        clips = recorded_clips(d)
-        if clips is None:
+        receipt = recorded_part(d)
+        if receipt is None:
             shutil.rmtree(d)
             continue
-        finished[(d.name.split("-", 1)[1], tuple(clips))] = d.rename(parked / d.name)
-    for label, (ci, clips) in planned.items():
-        src = finished.pop((label.split("-", 1)[1], tuple(clips)), None)
+        key = (d.name.partition("-")[2], receipt)
+        if key in finished:
+            ambiguous.add(key)
+        finished[key] = d.rename(parked / d.name)
+    for label, (ci, receipt) in planned.items():
+        key = (label.partition("-")[2], receipt)
+        if targets[key] != 1 or key in ambiguous:
+            continue
+        src = finished.pop(key, None)
         if src is None:
             continue
         dest = src.rename(rec_root / label)
@@ -125,7 +160,20 @@ def reuse_parts(rec_root: pathlib.Path, planned: dict, character_count: int) -> 
         data = json.loads(report.read_text(encoding="utf-8"))
         data["character_index"], data["character_count"] = ci, character_count
         report.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        reused.add(label)
     shutil.rmtree(parked)
+    return reused
+
+
+def quarantine_parts(pub_dir: pathlib.Path, stems) -> None:
+    suffixes = (".ass", "_side_by_side.mp4", "_contact_sheet.png", "_parity_report.json", "_notes.md")
+    names = {stem + suffix for stem in stems for suffix in suffixes}
+    files = [p for p in pub_dir.iterdir() if p.name in names and (p.is_file() or p.is_symlink())]
+    if files:
+        parked = pathlib.Path(tempfile.mkdtemp(prefix=".stale-pub-", dir=pub_dir.parent))
+        summaries = (pub_dir / n for n in ("pack_summary.json", "release_notes.md", "gh_release_notes.md"))
+        for path in (*files, *(p for p in summaries if p.is_file() or p.is_symlink())):
+            path.replace(parked / path.name)
 
 
 def safe_name(name: str) -> str:
@@ -405,17 +453,23 @@ def record_all_pairs(pkg_id: str, slug: str, name: str, clips_folder: str, sa_bl
 
 
 def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips: int, resume: bool = False) -> dict:
-    if not unity_is_alive():
-        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
-
-    if not skip_unpack:
-        unpack_pack(pkg_id, slug)
-
     rec_root = REC_DIR / pkg_id
-    if rec_root.exists() and not resume:
-        shutil.rmtree(rec_root)
     pub_dir = rec_root / "pub"
     pub_dir.mkdir(parents=True, exist_ok=True)
+    recording = pub_dir / ".record-in-progress"
+    recording.touch()
+
+    if not unity_is_alive():
+        raise RuntimeError("Headless Unity is not running. Start headless Vulkan Unity first.")
+    if not skip_unpack:
+        unpack_pack(pkg_id, slug)
+    if not resume:
+        for path in (*rec_root.iterdir(), *pub_dir.iterdir()):
+            if path not in (pub_dir, recording):
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
 
     pack_info = inspect_pack(pkg_id, slug, name)
     characters = pack_info["characters"]
@@ -433,16 +487,20 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         print(f"[run_pack] {len(unassigned)} clip(s) no character can play: {', '.join(unassigned)}", flush=True)
 
     plan = json.loads((PROJECT / "Temp" / "sa" / "showcase-pack-plan.json").read_text(encoding="utf-8"))
-    planned_names = [[c["name"] for c in ch["clips"]] for ch in plan["characters"]]
+    planned_keys = [clip_keys(ch.get("clips"), "name") for ch in plan["characters"]]
+    if any(keys is None for keys in planned_keys):
+        raise RuntimeError("Invalid clip identity in plan. Run InspectActivePack again.")
     planned_parts = {
-        f"char{ci}-{safe_name(str(ch['name']))}" + (f"-part{k}" if len(chunks) > 1 else ""): (ci, planned_names[ci][a:b + 1])
+        f"char{ci}-{safe_name(str(ch['name']))}" + (f"-part{k}" if len(chunks) > 1 else ""):
+            (ci, (str(ch["name"]), tuple(planned_keys[ci][a:b + 1])))
         for ch in characters
         for ci in [int(ch["index"])]
         for chunks in [split_chunks(int(ch["clip_count"]), max_clips)]
         for k, (a, b) in enumerate(chunks, start=1)
     }
     if resume:
-        reuse_parts(rec_root, planned_parts, len(characters))
+        reused = reuse_parts(rec_root, planned_parts, len(characters))
+        quarantine_parts(pub_dir, (f"{pkg_id}_{slug}_{label}" for label in planned_parts if label not in reused))
         # Published files of parts the plan no longer has must not reach the release.
         for f in pub_dir.iterdir():
             part = f.name.removeprefix(f"{pkg_id}_{slug}_")
@@ -465,7 +523,8 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
             part_label = f"char{ci}-{sname}" + (f"-part{k}" if len(chunks) > 1 else "")
             part_dir = rec_root / part_label
             report_path = part_dir / "report.json"
-            if resume and recorded_clips(part_dir) == planned_names[ci][start_clip:end_clip + 1]:
+            expected = planned_parts[part_label][1]
+            if resume and recorded_part(part_dir) == expected:
                 print(f"[run_pack] Reusing {part_label}, recorded by an earlier run", flush=True)
             else:
                 record_part(pkg_id, slug, name, ci, start_clip, end_clip, part_dir)
@@ -473,9 +532,23 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
             if not report_path.exists():
                 raise RuntimeError(f"Missing report.json in {part_dir}")
             report = json.loads(report_path.read_text(encoding="utf-8"))
+            if not isinstance(report, dict) or report.get("character_name") != expected[0]:
+                raise RuntimeError(f"Recorded character does not match the planned name for {part_label}")
             clips = report.get("clips", [])
             if not clips:
                 raise RuntimeError(f"Zero clips recorded in {report_path}")
+
+            keys = clip_keys(clips, "clip")
+            if (len(expected[1]) != end_clip - start_clip + 1
+                    or keys is None or tuple(keys) != expected[1]):
+                raise RuntimeError(f"Recorded clips do not match the planned order for {part_label}")
+
+            failing = parity_failures(clips)
+            if failing:
+                print(f"[run_pack] FAILING CLIPS in {part_label}:", file=sys.stderr, flush=True)
+                for fc in failing:
+                    print(f"  {json.dumps(fc)}", file=sys.stderr, flush=True)
+                raise RuntimeError(f"Parity gate failed for {part_label} ({len(failing)} failing clips)")
 
             passed = sum(1 for c in clips if c.get("status") == "PASS")
             max_rot = max(float(c.get("max_bone_rot_deg", 0.0)) for c in clips)
@@ -490,18 +563,6 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
                 f"mean_mad={mean_mad:.4f} | extra_bones={extra_bones} | rigid={rigid_attach}",
                 flush=True,
             )
-
-            failing = [
-                c for c in clips
-                if c.get("status") != "PASS"
-                or float(c.get("max_bone_rot_deg", 0.0)) > 1.0
-                or float(c.get("max_bone_pos_cm", 0.0)) > 1.0
-            ]
-            if failing:
-                print(f"[run_pack] FAILING CLIPS in {part_label}:", file=sys.stderr, flush=True)
-                for fc in failing:
-                    print(f"  {json.dumps(fc)}", file=sys.stderr, flush=True)
-                raise RuntimeError(f"Parity gate failed for {part_label} ({len(failing)} failing clips)")
 
             pub_res = run([
                 sys.executable, str(TOOLS_DIR / "publish_pack.py"),
@@ -543,6 +604,7 @@ def record_pack(pkg_id: str, slug: str, name: str, skip_unpack: bool, max_clips:
         "contact_sheets": contact_sheets,
     }
     (pub_dir / "pack_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    recording.unlink()
     print("\n=== CONTACT SHEETS FOR VISUAL INSPECTION ===", flush=True)
     for cs in contact_sheets:
         print(cs, flush=True)

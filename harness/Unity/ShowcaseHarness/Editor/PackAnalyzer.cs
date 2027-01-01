@@ -55,9 +55,8 @@ namespace ShowcaseHarness.Editor
             var analysis = new PackAnalysis { PackId = packId, Slug = slug, Name = packName };
             const string rootDir = "Assets/ActivePack";
 
-            var allClips = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
             var clipAssetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var clipPathByClip = new Dictionary<AnimationClip, string>();
+            var clipPathByClip = new Dictionary<AnimationClip, (string path, string guid, long id)>();
             foreach (var guid in AssetDatabase.FindAssets("t:AnimationClip", new[] { rootDir }))
             {
                 var path = AssetDatabase.GUIDToAssetPath(guid);
@@ -65,22 +64,22 @@ namespace ShowcaseHarness.Editor
                 {
                     if (obj is AnimationClip clip && !clip.name.StartsWith("__preview__", StringComparison.Ordinal))
                     {
-                        var key = path + "::" + clip.name;
-                        if (!allClips.ContainsKey(key))
+                        if (!clipPathByClip.ContainsKey(clip))
                         {
-                            allClips[key] = clip;
                             clipAssetPaths.Add(path);
-                            if (!clipPathByClip.ContainsKey(clip))
-                                clipPathByClip[clip] = path;
+                            if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out string clipGuid, out long id) || string.IsNullOrEmpty(clipGuid) || id == 0)
+                                throw new InvalidDataException($"Clip {clip.name} has no persistent asset identity.");
+                            clipPathByClip.Add(clip, (path, clipGuid, id));
                         }
                     }
                 }
                 ReleaseLoadedAssets();
             }
-            analysis.AllClips = allClips.Values.OrderBy(c => c.name, StringComparer.OrdinalIgnoreCase).ToList();
+            analysis.AllClips = clipPathByClip.OrderBy(c => c.Key.name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.Value.guid, StringComparer.Ordinal).ThenBy(c => c.Value.id).Select(c => c.Key).ToList();
             var clipEntries = analysis.AllClips.Select(c =>
             {
-                var p = clipPathByClip.TryGetValue(c, out var cp) ? cp : AssetDatabase.GetAssetPath(c);
+                var p = clipPathByClip[c].path;
                 var rel = p.StartsWith(rootDir + "/", StringComparison.OrdinalIgnoreCase) ? p.Substring(rootDir.Length + 1) : p;
                 return (clip: c, path: p, relAlnum: StripAlnum(rel));
             }).ToList();
