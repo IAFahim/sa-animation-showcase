@@ -1,9 +1,9 @@
 {
   "dependencies": {
-    "com.sa.motion.unity": "file:/path/to/sa/sa-motion/packages/com.sa.motion.unity",
-    "com.sa.unity": "file:/path/to/sa/com.sa.unity",
-    "com.sa.unity.ik": "file:/path/to/sa/sa-motion/packages/com.sa.unity.ik",
-    "com.sa.unity.reactions": "file:/path/to/sa/sa-motion/packages/com.sa.unity.reactions",
+    "com.sa.motion.unity": "file:/path/to/sa/packages/com.sa.motion.unity",
+    "com.sa.unity": "file:/path/to/sa/packages/com.sa.unity",
+    "com.sa.unity.ik": "file:/path/to/sa/packages/com.sa.unity.ik",
+    "com.sa.unity.reactions": "file:/path/to/sa/packages/com.sa.unity.reactions",
     "com.unity.entities": "6.7.0",
     "com.unity.entities.graphics": "6.7.0",
     "com.unity.ide.rider": "3.1.1",
