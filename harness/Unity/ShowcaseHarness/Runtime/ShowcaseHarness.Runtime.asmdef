@@ -4,6 +4,7 @@
     "references": [
         "SA.Runtime",
         "SA.Motion.Unity",
+        "SA.Motion",
         "Unity.Burst",
         "Unity.Collections",
         "Unity.Entities",
@@ -17,9 +18,7 @@
     "excludePlatforms": [],
     "allowUnsafeCode": true,
     "overrideReferences": true,
-    "precompiledReferences": [
-        "SA.Motion.dll"
-    ],
+    "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
     "versionDefines": [],
