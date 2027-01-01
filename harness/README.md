@@ -31,7 +31,7 @@ python3 tools/run_pack.py --pkg-id 141184 --slug frank-slash-pack-12-assets --na
 
 That records the pack and publishes it. `--record-only` stops after recording so you can look at the contact sheets first, and `--publish-only` publishes a recording made that way.
 
-`Unity/manifest.json` points at local checkouts of `com.sa.unity` and `sa-motion`. Change the `file:` paths to your own. The first run saves the project's `Packages/manifest.json` to `UserSettings/sa-manifest.base.json` and puts it back after every pack.
+`Unity/manifest.json` points at the packages in a local checkout of `IAFahim/sa`. Change the `file:` paths to your own. The first run saves the project's `Packages/manifest.json` to `UserSettings/sa-manifest.base.json` and puts it back after every pack.
 
 Recordings go to `~/.cache/sa-rec/<pkg-id>`; set `SA_REC_DIR` to put them somewhere else. The downloaded `.unitypackage` is staged in `~/.cache/sa-pack-stage/<pkg-id>` (`SA_STAGE_DIR`). Keep both off a RAM-backed `/tmp`: one pack's recordings take about 2 GB, and a staged package can be over 3 GB. If a run stops partway, run the same command again with `--resume`. A finished part is kept when its character and clip list still match the new plan, even if it now has a different number; any other part is recorded again.
 
